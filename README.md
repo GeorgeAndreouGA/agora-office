@@ -6,7 +6,7 @@ Ancient Greek look.
 | | |
 |---|---|
 | **Papyros** (Πάπυρος) | Word editor: styles, tables, images, headers/footers, page setup, one-click **Download PDF**, Print |
-| **Abakion** (Ἀβάκιον) | Excel editor: formulas (worker-thread engine), multiple sheets, formatting, merges, frozen panes, CSV export (displayed values; text that looks like a formula is prefixed with `'` so spreadsheets do not run it) |
+| **Abakion** (Ἀβάκιον) | Excel editor: formulas (worker-thread engine), multiple sheets, formatting, merges, frozen panes, sort, filters (kept in the file with their criteria), Find & Replace (Ctrl+F / Ctrl+H), CSV export (displayed values; text that looks like a formula is prefixed with `'` so spreadsheets do not run it) |
 | **Pinax** (Πίναξ) | PowerPoint editor: opens and saves real `.pptx`; text, shapes, pictures, table text, slide sorter, speaker notes, full-screen slideshow, **Download PDF** |
 | **Hub** | Pick an editor, open a file, or drop one anywhere on the page |
 
@@ -264,6 +264,12 @@ npm run build      # type-check + production build into dist/
 
 ## Tests
 
+Unit tests for the file-format code (Node, no browser):
+
+```bash
+cd frontend && npm test
+```
+
 Real Chrome via Playwright (Python), against a running instance:
 
 ```bash
@@ -272,6 +278,8 @@ python3 tests/e2e.py          https://your-domain/something/   # needs pypdf; us
 python3 tests/pdf_check.py    https://your-domain/something/
 python3 tests/print_check.py  https://your-domain/something/
 python3 tests/autosave_check.py https://your-domain/something/
+python3 tests/make_feature_fixtures.py   # files for the feature checks below
+python3 tests/features_e2e.py https://your-domain/something/   # Office features: sort, filter, find & replace...
 ```
 
 The suites check the hub, the gate refusing 15 kinds of hostile file, Word, Excel and PowerPoint

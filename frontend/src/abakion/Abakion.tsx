@@ -15,7 +15,16 @@ import {
 } from '@univerjs/presets';
 import { UniverSheetsCorePreset } from '@univerjs/preset-sheets-core';
 import UniverPresetSheetsCoreEnUS from '@univerjs/preset-sheets-core/locales/en-US';
+import { UniverSheetsFilterPreset } from '@univerjs/preset-sheets-filter';
+import UniverPresetSheetsFilterEnUS from '@univerjs/preset-sheets-filter/locales/en-US';
+import { UniverSheetsSortPreset } from '@univerjs/preset-sheets-sort';
+import UniverPresetSheetsSortEnUS from '@univerjs/preset-sheets-sort/locales/en-US';
+import { UniverSheetsFindReplacePreset } from '@univerjs/preset-sheets-find-replace';
+import UniverPresetSheetsFindReplaceEnUS from '@univerjs/preset-sheets-find-replace/locales/en-US';
 import '@univerjs/preset-sheets-core/lib/index.css';
+import '@univerjs/preset-sheets-filter/lib/index.css';
+import '@univerjs/preset-sheets-sort/lib/index.css';
+import '@univerjs/preset-sheets-find-replace/lib/index.css';
 import './abakion.css';
 import { ConfirmDialog } from '../components/ConfirmDialog';
 import { EditorHeader } from '../components/EditorHeader';
@@ -25,6 +34,7 @@ import { useToast } from '../lib/toast';
 import type { EditorProps } from '../lib/types';
 import { captureSheetExtensions, restoreSheetExtensions } from './extensions';
 import { registerSheetFonts } from './fonts';
+import { readSheetDocs } from './sheetxml';
 import { blankWorkbook, readXlsx, sheetToCsv, univerToXlsx, workbookToUniver } from './xlsx';
 
 // Olive primary scale for the Univer chrome, matching the Greek Office palette.
@@ -157,7 +167,7 @@ export default function Abakion({ doc, onExit }: EditorProps) {
               : 'Charts, pictures and shapes in this workbook could not be read and are not shown.',
           );
         }
-        const imported = workbookToUniver(wb, workbookName, LocaleType.EN_US);
+        const imported = workbookToUniver(wb, workbookName, LocaleType.EN_US, readSheetDocs(doc.bytes));
         idMapRef.current = imported.idMap;
         data = imported.data;
       } else {
@@ -177,7 +187,14 @@ export default function Abakion({ doc, onExit }: EditorProps) {
       worker = new Worker(new URL('./univer.worker.ts', import.meta.url), { type: 'module', name: 'abakion-formula' });
       const created = createUniver({
         locale: LocaleType.EN_US,
-        locales: { [LocaleType.EN_US]: mergeLocales(UniverPresetSheetsCoreEnUS) },
+        locales: {
+          [LocaleType.EN_US]: mergeLocales(
+            UniverPresetSheetsCoreEnUS,
+            UniverPresetSheetsFilterEnUS,
+            UniverPresetSheetsSortEnUS,
+            UniverPresetSheetsFindReplaceEnUS,
+          ),
+        },
         theme: oliveTheme,
         override: [[ILocalStorageService, { useClass: MemoryStorageService }]],
         presets: [
@@ -188,6 +205,10 @@ export default function Abakion({ doc, onExit }: EditorProps) {
             toolbar: true,
             footer: { sheetBar: true, statisticBar: true, menus: true, zoomSlider: true },
           }),
+          // Data tools: Sort and Filter (Data tab), Find & Replace (Ctrl+F / Ctrl+H).
+          UniverSheetsFilterPreset(),
+          UniverSheetsSortPreset(),
+          UniverSheetsFindReplacePreset(),
         ],
       });
       univer = created.univer;

@@ -12,6 +12,8 @@ import * as ExcelJS from 'exceljs';
 import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate';
 import { numfmt, type FUniver, type ICellData, type IStyleData, type IWorkbookData, type IWorksheetData } from '@univerjs/presets';
 import { parseThemePalette, resolveColor, toArgb, type ExcelColor } from './colors';
+import { FILTER_RESOURCE, filtersFromResources, readAutoFilter, withAutoFilterXml, type AutoFilter } from './filter';
+import { formatRange, patchSheets } from './sheetxml';
 
 // ---------- units ----------
 const DEFAULT_COL_CHARS = 8.43;
@@ -318,7 +320,16 @@ export interface ImportResult {
   idMap: Map<string, number>;
 }
 
-export function workbookToUniver(wb: ExcelJS.Workbook, name: string, locale: string): ImportResult {
+/**
+ * `sheetDocs` is the opened file's own worksheet XML by sheet name (see readSheetDocs), for the
+ * parts ExcelJS does not read in full, such as filter criteria.
+ */
+export function workbookToUniver(
+  wb: ExcelJS.Workbook,
+  name: string,
+  locale: string,
+  sheetDocs: Map<string, Document> = new Map(),
+): ImportResult {
   const theme = parseThemePalette((wb as unknown as { _themes?: Record<string, string> })._themes?.theme1);
   const styles: Record<string, IStyleData> = {};
   const styleIds = new Map<string, string>();
@@ -346,11 +357,19 @@ export function workbookToUniver(wb: ExcelJS.Workbook, name: string, locale: str
   const sheets: Record<string, Partial<IWorksheetData>> = {};
   const sheetOrder: string[] = [];
   const idMap = new Map<string, number>();
+  const filters: Record<string, AutoFilter> = {};
 
   wb.worksheets.forEach((ws) => {
     const id = `sheet-${ws.id}`;
     idMap.set(id, ws.id);
     sheetOrder.push(id);
+
+    const raw = sheetDocs.get(ws.name);
+    const filter = raw ? readAutoFilter(raw) : null;
+    if (filter) filters[id] = filter;
+    // Rows an active filter hides are the filter's to show again, not hidden rows of their own.
+    const filterHides = (r0: number) =>
+      !!filter?.filterColumns?.length && r0 > filter.ref.startRow && r0 <= filter.ref.endRow;
 
     const cellData: Record<number, Record<number, ICellData>> = {};
     const rowData: Record<number, { h?: number; hd?: number }> = {};
@@ -362,7 +381,7 @@ export function workbookToUniver(wb: ExcelJS.Workbook, name: string, locale: str
     for (let r = 1; r <= ws.rowCount; r++) {
       const row = ws.findRow(r);
       if (!row) continue;
-      if (row.hidden) rowData[r - 1] = { ...(rowData[r - 1] ?? {}), hd: 1 };
+      if (row.hidden && !filterHides(r - 1)) rowData[r - 1] = { ...(rowData[r - 1] ?? {}), hd: 1 };
       if (row.height && Math.abs(row.height - defaultRowPt) > 0.1) {
         rowData[r - 1] = { ...(rowData[r - 1] ?? {}), h: ptToPx(row.height) };
       }
@@ -433,6 +452,7 @@ export function workbookToUniver(wb: ExcelJS.Workbook, name: string, locale: str
       styles,
       sheetOrder,
       sheets,
+      resources: Object.keys(filters).length ? [{ name: FILTER_RESOURCE, data: JSON.stringify(filters) }] : [],
     },
     idMap,
   };
@@ -519,6 +539,7 @@ function richText(p: ICellData['p']): string | undefined {
 }
 
 function resetWorksheet(ws: ExcelJS.Worksheet) {
+  (ws as { autoFilter?: unknown }).autoFilter = undefined;
   const merges = Object.keys((ws as unknown as { _merges: Record<string, unknown> })._merges ?? {});
   for (const addr of merges) ws.unMergeCells(addr);
   ws.eachRow({ includeEmpty: true }, (row) => {
@@ -570,6 +591,8 @@ export async function univerToXlsx(
 
   const keep = new Set<number>();
   const takenNames = new Set<string>();
+  const filters = filtersFromResources(snapshot.resources);
+  const filtersBySheetName = new Map<string, AutoFilter>();
 
   snapshot.sheetOrder.forEach((sheetId, order) => {
     const sd = snapshot.sheets[sheetId] as Partial<IWorksheetData>;
@@ -657,6 +680,21 @@ export async function univerToXlsx(
         if (!anchor.style || Object.keys(anchor.style).length === 0) anchor.style = { alignment: {} };
       }
     }
+    const filter = filters[sheetId];
+    if (filter) {
+      ws.autoFilter = formatRange(filter.ref);
+      filtersBySheetName.set(name, filter);
+      // Excel shows a filtered sheet by its hidden rows, so the rows the filter hides are hidden in the file.
+      for (const r of filter.cachedFilteredOut ?? []) {
+        if (!Number.isInteger(r) || r <= filter.ref.startRow || r > filter.ref.endRow) continue;
+        const row = ws.getRow(r + 1);
+        row.hidden = true;
+        if (!row.hasValues) {
+          const anchor = row.getCell(1);
+          if (!anchor.style || Object.keys(anchor.style).length === 0) anchor.style = { alignment: {} };
+        }
+      }
+    }
     const defaultColPx = sd.defaultColumnWidth ?? 64;
     for (const [cKey, cd] of Object.entries((sd.columnData ?? {}) as Record<string, { w?: number; hd?: number }>)) {
       const col = ws.getColumn(Number(cKey) + 1);
@@ -688,7 +726,14 @@ export async function univerToXlsx(
   }
 
   const buffer = await wb.xlsx.writeBuffer();
-  return { bytes: new Uint8Array(buffer as ArrayBuffer), workbook: wb };
+  let bytes: Uint8Array = new Uint8Array(buffer as ArrayBuffer);
+  if (filtersBySheetName.size) {
+    bytes = patchSheets(bytes, (sheetName, xml) => {
+      const af = filtersBySheetName.get(sheetName);
+      return af ? withAutoFilterXml(xml, af) : xml;
+    });
+  }
+  return { bytes, workbook: wb };
 }
 
 type CsvCell = ICellData | null | undefined;

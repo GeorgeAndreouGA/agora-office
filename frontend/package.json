@@ -6,7 +6,8 @@
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
     "typecheck": "tsc --noEmit",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "test": "vitest run"
   },
   "license": "Apache-2.0",
   "dependencies": {
@@ -17,7 +18,14 @@
     "@fontsource/cinzel": "5.3.0",
     "@fontsource/gfs-didot": "5.3.0",
     "@pdf-lib/fontkit": "1.1.1",
+    "@univerjs/preset-sheets-conditional-formatting": "1.3.1",
     "@univerjs/preset-sheets-core": "1.3.1",
+    "@univerjs/preset-sheets-data-validation": "1.3.1",
+    "@univerjs/preset-sheets-filter": "1.3.1",
+    "@univerjs/preset-sheets-find-replace": "1.3.1",
+    "@univerjs/preset-sheets-hyper-link": "1.3.1",
+    "@univerjs/preset-sheets-note": "1.3.1",
+    "@univerjs/preset-sheets-sort": "1.3.1",
     "@univerjs/presets": "1.3.1",
     "exceljs": "4.4.0",
     "fflate": "0.8.3",
@@ -37,8 +45,10 @@
     "@types/react": "19.3.0",
     "@types/react-dom": "19.3.0",
     "@vitejs/plugin-react": "6.1.2",
+    "jsdom": "31.0.1",
     "typescript": "5.9.3",
-    "vite": "8.3.5"
+    "vite": "8.3.5",
+    "vitest": "5.1.2"
   },
   "private": true,
   "type": "module"
