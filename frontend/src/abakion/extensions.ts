@@ -11,6 +11,7 @@
  */
 import { strFromU8, strToU8, unzipSync, zipSync, type Zippable } from 'fflate';
 import { sheetParts } from './sheetxml';
+import { X14_CF_URI } from './condformat';
 
 const NS_REL = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships';
 
@@ -41,7 +42,8 @@ export function captureSheetExtensions(bytes: Uint8Array): Map<string, { uri: st
       const lst = rootExtLst(doc);
       if (!lst) continue;
       const exts = Array.from(lst.children)
-        .filter((e) => e.localName === 'ext' && !linksElsewhere(e))
+        // Conditional formats (x14) are read and written by condformat.ts, so a deleted rule stays deleted.
+        .filter((e) => e.localName === 'ext' && !linksElsewhere(e) && e.getAttribute('uri') !== X14_CF_URI)
         .map((e) => ({ uri: e.getAttribute('uri') ?? '', xml: ser.serializeToString(e) }));
       if (exts.length) out.set(name, exts);
     }

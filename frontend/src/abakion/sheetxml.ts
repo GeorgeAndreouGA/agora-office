@@ -134,6 +134,39 @@ export function childrenNamed(el: Element, local: string): Element[] {
  * returns the new text (or the same text to leave it). Returns the original bytes when nothing changed.
  */
 export function patchSheets(saved: Uint8Array, patch: (sheetName: string, xml: string) => string): Uint8Array {
+  return patchPackage(saved, (pkg) => {
+    for (const [name, part] of pkg.sheets) {
+      const xml = pkg.read(part);
+      if (xml !== undefined) pkg.write(part, patch(name, xml));
+    }
+  });
+}
+
+/** Parsed xl/styles.xml of a workbook, or null. Never throws. */
+export function readStylesDoc(bytes: Uint8Array): Document | null {
+  try {
+    const files = unzipSync(bytes, { filter: (f) => f.name === 'xl/styles.xml' });
+    const data = files['xl/styles.xml'];
+    if (!data) return null;
+    const doc = new DOMParser().parseFromString(strFromU8(data), 'application/xml');
+    return doc.getElementsByTagName('parsererror').length ? null : doc;
+  } catch {
+    return null;
+  }
+}
+
+export interface PackageEditor {
+  /** Sheet name -> part name. */
+  sheets: Map<string, string>;
+  read(part: string): string | undefined;
+  write(part: string, xml: string): void;
+}
+
+/**
+ * Edit text parts of a saved package in one pass. Returns the original bytes when nothing
+ * changed, or when they cannot be read.
+ */
+export function patchPackage(saved: Uint8Array, edit: (pkg: PackageEditor) => void): Uint8Array {
   let files: Record<string, Uint8Array>;
   try {
     files = unzipSync(saved);
@@ -141,19 +174,18 @@ export function patchSheets(saved: Uint8Array, patch: (sheetName: string, xml: s
     return saved;
   }
   let changed = false;
-  for (const [name, part] of sheetParts(files)) {
-    const data = files[part];
-    if (!data) continue;
-    const before = strFromU8(data);
-    const after = patch(name, before);
-    if (after !== before) {
-      files[part] = strToU8(after);
+  edit({
+    sheets: sheetParts(files),
+    read: (part) => (files[part] ? strFromU8(files[part]) : undefined),
+    write: (part, xml) => {
+      const before = files[part] ? strFromU8(files[part]) : undefined;
+      if (before === xml) return;
+      files[part] = strToU8(xml);
       changed = true;
-    }
-  }
+    },
+  });
   if (!changed) return saved;
   const zipped: Zippable = {};
-  // [Content_Types].xml first, as Office expects.
   if (files['[Content_Types].xml']) zipped['[Content_Types].xml'] = files['[Content_Types].xml'];
   for (const [n, d] of Object.entries(files)) if (n !== '[Content_Types].xml') zipped[n] = d;
   return zipSync(zipped, { level: 6 });

@@ -13,7 +13,33 @@ import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate';
 import { numfmt, type FUniver, type ICellData, type IStyleData, type IWorkbookData, type IWorksheetData } from '@univerjs/presets';
 import { parseThemePalette, resolveColor, toArgb, type ExcelColor } from './colors';
 import { FILTER_RESOURCE, filtersFromResources, readAutoFilter, withAutoFilterXml, type AutoFilter } from './filter';
-import { formatRange, patchSheets } from './sheetxml';
+import { formatRange, patchPackage } from './sheetxml';
+import {
+  CF_RESOURCE,
+  cfFromResources,
+  conditionalFormatsXml,
+  dxfCount,
+  readConditionalFormats,
+  readDxfs,
+  withConditionalFormatsXml,
+  withDxfs,
+  type CfEntry,
+  type CfOutput,
+  type SheetCf,
+} from './condformat';
+import {
+  readValidations,
+  validationsFromResources,
+  VALIDATION_RESOURCE,
+  withValidationsXml,
+  type ValidationRule,
+} from './validation';
+
+/** What a sheet had that the editor cannot show, kept to be written back on save. */
+export interface SheetKept {
+  cf: SheetCf['kept'];
+  validations: string[];
+}
 
 // ---------- units ----------
 const DEFAULT_COL_CHARS = 8.43;
@@ -316,6 +342,8 @@ function cellToUniver(cell: ExcelJS.Cell): ICellData | null {
 
 export interface ImportResult {
   data: Partial<IWorkbookData>;
+  /** Univer sheet id -> rules kept verbatim (see SheetKept). */
+  kept: Map<string, SheetKept>;
   /** Univer sheet id -> ExcelJS worksheet id, so saving writes back into the same sheet. */
   idMap: Map<string, number>;
 }
@@ -329,6 +357,7 @@ export function workbookToUniver(
   name: string,
   locale: string,
   sheetDocs: Map<string, Document> = new Map(),
+  stylesDoc: Document | null = null,
 ): ImportResult {
   const theme = parseThemePalette((wb as unknown as { _themes?: Record<string, string> })._themes?.theme1);
   const styles: Record<string, IStyleData> = {};
@@ -358,6 +387,10 @@ export function workbookToUniver(
   const sheetOrder: string[] = [];
   const idMap = new Map<string, number>();
   const filters: Record<string, AutoFilter> = {};
+  const condFormats: Record<string, CfEntry[]> = {};
+  const validations: Record<string, ValidationRule[]> = {};
+  const kept = new Map<string, SheetKept>();
+  const dxfs = readDxfs(stylesDoc, theme);
 
   wb.worksheets.forEach((ws) => {
     const id = `sheet-${ws.id}`;
@@ -367,6 +400,13 @@ export function workbookToUniver(
     const raw = sheetDocs.get(ws.name);
     const filter = raw ? readAutoFilter(raw) : null;
     if (filter) filters[id] = filter;
+    if (raw) {
+      const cf = readConditionalFormats(raw, id, dxfs, theme);
+      if (cf.rules.length) condFormats[id] = cf.rules;
+      const dv = readValidations(raw, id);
+      if (dv.rules.length) validations[id] = dv.rules;
+      if (cf.kept.length || dv.kept.length) kept.set(id, { cf: cf.kept, validations: dv.kept });
+    }
     // Rows an active filter hides are the filter's to show again, not hidden rows of their own.
     const filterHides = (r0: number) =>
       !!filter?.filterColumns?.length && r0 > filter.ref.startRow && r0 <= filter.ref.endRow;
@@ -452,9 +492,14 @@ export function workbookToUniver(
       styles,
       sheetOrder,
       sheets,
-      resources: Object.keys(filters).length ? [{ name: FILTER_RESOURCE, data: JSON.stringify(filters) }] : [],
+      resources: [
+        ...(Object.keys(filters).length ? [{ name: FILTER_RESOURCE, data: JSON.stringify(filters) }] : []),
+        ...(Object.keys(condFormats).length ? [{ name: CF_RESOURCE, data: JSON.stringify(condFormats) }] : []),
+        ...(Object.keys(validations).length ? [{ name: VALIDATION_RESOURCE, data: JSON.stringify(validations) }] : []),
+      ],
     },
     idMap,
+    kept,
   };
 }
 
@@ -561,6 +606,7 @@ export async function univerToXlsx(
   univerAPI: FUniver,
   base: ExcelJS.Workbook | null,
   idMap: Map<string, number>,
+  kept: Map<string, SheetKept> = new Map(),
 ): Promise<{ bytes: Uint8Array; workbook: ExcelJS.Workbook }> {
   const fwb = univerAPI.getActiveWorkbook();
   if (!fwb) throw new Error('No workbook is open.');
@@ -593,6 +639,10 @@ export async function univerToXlsx(
   const takenNames = new Set<string>();
   const filters = filtersFromResources(snapshot.resources);
   const filtersBySheetName = new Map<string, AutoFilter>();
+  const cfRules = cfFromResources(snapshot.resources);
+  const dvRules = validationsFromResources(snapshot.resources);
+  // Per saved sheet name: what Abakion writes into its XML after ExcelJS.
+  const sheetPatches = new Map<string, { cf: CfEntry[]; cfKept: SheetCf['kept']; dv: ValidationRule[]; dvKept: string[] }>();
 
   snapshot.sheetOrder.forEach((sheetId, order) => {
     const sd = snapshot.sheets[sheetId] as Partial<IWorksheetData>;
@@ -680,6 +730,12 @@ export async function univerToXlsx(
         if (!anchor.style || Object.keys(anchor.style).length === 0) anchor.style = { alignment: {} };
       }
     }
+    // Conditional formats and validations are written by Abakion (below), not by ExcelJS.
+    (ws as unknown as { conditionalFormattings: unknown[] }).conditionalFormattings = [];
+    (ws as unknown as { dataValidations: { model: Record<string, unknown> } }).dataValidations.model = {};
+    const k = kept.get(sheetId);
+    sheetPatches.set(name, { cf: cfRules[sheetId] ?? [], cfKept: k?.cf ?? [], dv: dvRules[sheetId] ?? [], dvKept: k?.validations ?? [] });
+
     const filter = filters[sheetId];
     if (filter) {
       ws.autoFilter = formatRange(filter.ref);
@@ -727,12 +783,27 @@ export async function univerToXlsx(
 
   const buffer = await wb.xlsx.writeBuffer();
   let bytes: Uint8Array = new Uint8Array(buffer as ArrayBuffer);
-  if (filtersBySheetName.size) {
-    bytes = patchSheets(bytes, (sheetName, xml) => {
+  bytes = patchPackage(bytes, (pkg) => {
+    const stylesXml = pkg.read('xl/styles.xml');
+    const added: string[] = [];
+    const base = stylesXml ? dxfCount(stylesXml) : 0;
+    const addDxf = (xml: string) => base + added.push(xml) - 1;
+    const guid = () => `{${crypto.randomUUID().toUpperCase()}}`;
+    for (const [sheetName, part] of pkg.sheets) {
+      let xml = pkg.read(part);
+      if (xml === undefined) continue;
       const af = filtersBySheetName.get(sheetName);
-      return af ? withAutoFilterXml(xml, af) : xml;
-    });
-  }
+      if (af) xml = withAutoFilterXml(xml, af);
+      const patch = sheetPatches.get(sheetName);
+      if (patch) {
+        const cf: CfOutput = stylesXml ? conditionalFormatsXml(patch.cf, patch.cfKept, addDxf, guid) : { blocks: [], x14: [] };
+        xml = withConditionalFormatsXml(xml, cf);
+        xml = withValidationsXml(xml, patch.dv, patch.dvKept);
+      }
+      pkg.write(part, xml);
+    }
+    if (stylesXml && added.length) pkg.write('xl/styles.xml', withDxfs(stylesXml, added));
+  });
   return { bytes, workbook: wb };
 }
 

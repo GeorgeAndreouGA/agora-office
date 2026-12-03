@@ -20,11 +20,17 @@ import UniverPresetSheetsFilterEnUS from '@univerjs/preset-sheets-filter/locales
 import { UniverSheetsSortPreset } from '@univerjs/preset-sheets-sort';
 import UniverPresetSheetsSortEnUS from '@univerjs/preset-sheets-sort/locales/en-US';
 import { UniverSheetsFindReplacePreset } from '@univerjs/preset-sheets-find-replace';
+import { UniverSheetsConditionalFormattingPreset } from '@univerjs/preset-sheets-conditional-formatting';
+import UniverPresetSheetsConditionalFormattingEnUS from '@univerjs/preset-sheets-conditional-formatting/locales/en-US';
+import { UniverSheetsDataValidationPreset } from '@univerjs/preset-sheets-data-validation';
+import UniverPresetSheetsDataValidationEnUS from '@univerjs/preset-sheets-data-validation/locales/en-US';
 import UniverPresetSheetsFindReplaceEnUS from '@univerjs/preset-sheets-find-replace/locales/en-US';
 import '@univerjs/preset-sheets-core/lib/index.css';
 import '@univerjs/preset-sheets-filter/lib/index.css';
 import '@univerjs/preset-sheets-sort/lib/index.css';
 import '@univerjs/preset-sheets-find-replace/lib/index.css';
+import '@univerjs/preset-sheets-conditional-formatting/lib/index.css';
+import '@univerjs/preset-sheets-data-validation/lib/index.css';
 import './abakion.css';
 import { ConfirmDialog } from '../components/ConfirmDialog';
 import { EditorHeader } from '../components/EditorHeader';
@@ -34,8 +40,8 @@ import { useToast } from '../lib/toast';
 import type { EditorProps } from '../lib/types';
 import { captureSheetExtensions, restoreSheetExtensions } from './extensions';
 import { registerSheetFonts } from './fonts';
-import { readSheetDocs } from './sheetxml';
-import { blankWorkbook, readXlsx, sheetToCsv, univerToXlsx, workbookToUniver } from './xlsx';
+import { readSheetDocs, readStylesDoc } from './sheetxml';
+import { blankWorkbook, readXlsx, type SheetKept, sheetToCsv, univerToXlsx, workbookToUniver } from './xlsx';
 
 // Olive primary scale for the Univer chrome, matching the Greek Office palette.
 const oliveTheme = {
@@ -100,6 +106,7 @@ export default function Abakion({ doc, onExit }: EditorProps) {
   const apiRef = useRef<FUniver | null>(null);
   const baseRef = useRef<ExcelJS.Workbook | null>(null);
   const idMapRef = useRef(new Map<string, number>());
+  const keptRef = useRef(new Map<string, SheetKept>());
   // Sheet extensions ExcelJS would drop (sparklines...), by original sheet name, and the ExcelJS
   // worksheet each of those sheets became, so they go back into the right sheet after a rename.
   const extensionsRef = useRef<ReturnType<typeof captureSheetExtensions>>(new Map());
@@ -116,7 +123,7 @@ export default function Abakion({ doc, onExit }: EditorProps) {
     await fwb?.endEditingAsync?.(true);
     let result;
     try {
-      result = await univerToXlsx(api, baseRef.current, idMapRef.current);
+      result = await univerToXlsx(api, baseRef.current, idMapRef.current, keptRef.current);
     } catch (err) {
       const detail = err instanceof Error ? err.message : String(err);
       throw new Error(`Abakion could not write this workbook (${detail}). Your changes are still open here.`);
@@ -167,8 +174,9 @@ export default function Abakion({ doc, onExit }: EditorProps) {
               : 'Charts, pictures and shapes in this workbook could not be read and are not shown.',
           );
         }
-        const imported = workbookToUniver(wb, workbookName, LocaleType.EN_US, readSheetDocs(doc.bytes));
+        const imported = workbookToUniver(wb, workbookName, LocaleType.EN_US, readSheetDocs(doc.bytes), readStylesDoc(doc.bytes));
         idMapRef.current = imported.idMap;
+        keptRef.current = imported.kept;
         data = imported.data;
       } else {
         data = blankWorkbook(workbookName, LocaleType.EN_US);
@@ -193,6 +201,8 @@ export default function Abakion({ doc, onExit }: EditorProps) {
             UniverPresetSheetsFilterEnUS,
             UniverPresetSheetsSortEnUS,
             UniverPresetSheetsFindReplaceEnUS,
+            UniverPresetSheetsConditionalFormattingEnUS,
+            UniverPresetSheetsDataValidationEnUS,
           ),
         },
         theme: oliveTheme,
@@ -209,6 +219,9 @@ export default function Abakion({ doc, onExit }: EditorProps) {
           UniverSheetsFilterPreset(),
           UniverSheetsSortPreset(),
           UniverSheetsFindReplacePreset(),
+          // Start > Conditional formatting; Data > Data validation.
+          UniverSheetsConditionalFormattingPreset(),
+          UniverSheetsDataValidationPreset(),
         ],
       });
       univer = created.univer;

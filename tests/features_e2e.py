@@ -5,7 +5,8 @@ Run with the app served at BASE (same as tests/e2e.py), after tests/make_feature
   python3 tests/make_feature_fixtures.py
   python3 tests/features_e2e.py http://127.0.0.1:8090/something/ [section ...]
 
-Sections: excel-data (sort, filter, find & replace). With no section names, all run.
+Sections: excel-data (sort, filter, find & replace), excel-rules (conditional formatting and
+data validation). With no section names, all run.
 Each saved file is re-read with openpyxl / python-docx / python-pptx, so what is checked is what
 Office will open, not just what the editor shows.
 """
@@ -254,10 +255,112 @@ def excel_data(browser):
     ctx.close()
 
 
+def cf_rules(ws):
+    """[(sqref, type, operator, formulas, dxf)] of a sheet, in priority order."""
+    out = []
+    for rng in ws.conditional_formatting:
+        for r in rng.rules:
+            out.append((r.priority, str(rng.sqref), r.type, r.operator, list(r.formula or []), r.dxf, r))
+    out.sort(key=lambda t: t[0])
+    return [t[1:] for t in out]
+
+
+def excel_rules(browser):
+    from openpyxl import load_workbook
+
+    ctx, page = new_page(browser)
+    open_fixture(page, 'features_cf_dv.xlsx')
+    page.locator('.hdr__app', has_text='Abakion').wait_for(timeout=20000)
+    grid = Grid(page)
+    check(page.locator('.hdr__pill--dirty').count() == 0, 'opening a workbook with rules does not mark it unsaved')
+    page.screenshot(path=os.path.join(OUT, 'abakion-rules.png'))
+
+    # 1. Untouched round-trip: every rule comes back with its meaning and look.
+    path = save(page, 'rules-roundtrip.xlsx')
+    wb = load_workbook(path)
+    rules = cf_rules(wb['Rules'])
+    kinds = [(sq, t) for sq, t, *_ in rules]
+    check(kinds == [('A2:A6', 'cellIs'), ('A2:A6', 'cellIs'), ('B2:B6', 'colorScale'), ('C2:C6', 'dataBar'), ('D2:D6', 'iconSet'),
+                    ('E2:E6', 'containsText'), ('F2:F6', 'duplicateValues'), ('G2:G6', 'expression'), ('A2:A6', 'aboveAverage')],
+          f'all nine conditional formats kept, in priority order ({kinds})')
+    if len(rules) == 9:
+        gt, btw, scale, bar, icons, text, dup, expr, std = rules
+        check(gt[2] == 'greaterThan' and gt[3] == ['50'] and (gt[4].fill.bgColor.rgb or '').endswith('FFC7CE'), 'greater-than rule keeps its number and fill')
+        check(btw[2] == 'between' and btw[3] == ['30', '60'] and btw[4].font.b and (btw[4].font.color.rgb or '').endswith('006100'), 'between rule keeps both bounds and bold green font')
+        cs = scale[5].colorScale
+        check([c.type for c in cs.cfvo] == ['min', 'percentile', 'max'] and float(cs.cfvo[1].val) == 50, 'colour scale keeps its three stops')
+        check([str(c.rgb)[-6:] for c in cs.color] == ['F8696B', 'FFEB84', '63BE7B'], 'colour scale keeps its colours')
+        check(str(bar[5].dataBar.color.rgb)[-6:] == '638EC6', 'data bar keeps its colour')
+        iset = icons[5].iconSet
+        check(iset.iconSet == '3Arrows' and [float(c.val) for c in iset.cfvo] == [0, 33, 67] and all(c.type == 'percent' for c in iset.cfvo), f'icon set keeps its type and thresholds ({iset.iconSet}, {[c.val for c in iset.cfvo]})')
+        check(text[5].text == 'apple' and 'SEARCH("apple",E2)' in text[3][0], 'text rule keeps its text and Excel formula')
+        check(dup[4].font.i, 'duplicate rule keeps its italic style')
+        check(expr[3] == ['MOD(G2,2)=1'] and expr[4].font.strike, 'formula rule keeps its formula and style')
+        check(std[5].stdDev == 1 and (std[4].font.color.rgb or '').endswith('9C0006'), 'a rule Abakion cannot edit (std. deviation) is kept verbatim with its style')
+
+    dvs = {str(d.sqref): d for d in wb['Inputs'].data_validations.dataValidation}
+    check(len(dvs) == 9, f'all nine validations kept ({sorted(dvs)})')
+    lst = dvs.get('A2:A100')
+    check(lst is not None and lst.type == 'list' and lst.formula1 == '"Fig,Olive,Grape"' and lst.allow_blank, 'list validation keeps its items')
+    check(lst is not None and lst.showErrorMessage and lst.error == 'Pick from the list' and lst.errorTitle == 'Bad fruit', 'list validation keeps its error message')
+    check(lst is not None and lst.showInputMessage and lst.prompt == 'Choose one' and lst.promptTitle == 'Fruit', 'list validation keeps its input prompt')
+    whole = dvs.get('B2:B100')
+    check(whole is not None and whole.type == 'whole' and whole.formula1 == '1' and whole.formula2 == '10' and whole.errorStyle == 'warning', 'whole-number validation keeps range and warning style')
+    check(whole is not None and not whole.allow_blank, 'an unset "ignore blank" stays unset')
+    check(dvs.get('C2:C100') is not None and dvs['C2:C100'].operator == 'lessThan' and dvs['C2:C100'].formula1 == '1', 'decimal validation kept')
+    check(dvs.get('D2:D100') is not None and dvs['D2:D100'].formula1 == '45292', f"date validation keeps its date ({dvs.get('D2:D100') and dvs['D2:D100'].formula1})")
+    check(dvs.get('E2:E100') is not None and dvs['E2:E100'].type == 'textLength', 'text-length validation kept')
+    ref = dvs.get('F2:F10 F20:F30')
+    check(ref is not None and ref.formula1 == '$J$2:$J$4' and ref.showDropDown, 'range list with two areas and a hidden arrow kept')
+    check(dvs.get('G2:G10') is not None and dvs['G2:G10'].formula1 == 'ISNUMBER(SEARCH("y",G2))', 'custom-formula validation kept')
+    t = dvs.get('H2:H10')
+    check(t is not None and t.type == 'time' and t.formula1 == '0.25' and t.formula2 == '0.75', 'time validation (not editable in Abakion) kept verbatim')
+    check(dvs.get('B200') is not None and dvs['B200'].formula1 == 'Qty_Min', 'a validation limit that is a name stays a name')
+
+    # 2. A stop-style validation refuses a wrong value; a right one is accepted.
+    sheet_tab(page, 'Inputs')
+    grid.type_at(4, 2, 'ABC')
+    page.wait_for_timeout(800)
+    page.screenshot(path=os.path.join(OUT, 'abakion-invalid.png'))
+    check(page.get_by_text('Two letters only').count() > 0, 'typing a value the validation forbids shows its error message')
+    page.keyboard.press('Escape')
+    page.wait_for_timeout(300)
+    grid.type_at(4, 3, 'OK')
+    path = save(page, 'rules-valid.xlsx')
+    ins = load_workbook(path)['Inputs']
+    check(ins['E3'].value in (None, ''), f"the refused value is not kept ({ins['E3'].value!r})")
+    check(ins['E4'].value == 'OK', f"a valid value is accepted ({ins['E4'].value!r})")
+    # Empty cells are not marked invalid (Excel never flags blanks), whatever "ignore blank" says.
+    page.screenshot(path=os.path.join(OUT, 'abakion-validation.png'))
+
+    # 3. Add rules in the editor: a data bar (Insert) and a drop-down (Insert > Dropdown).
+    sheet_tab(page, 'Rules')
+    grid.select(6, 1, 6, 5)
+    ribbon(page, 'Insert')
+    command(page, 'sheet.command.add-data-bar-conditional-rule')
+    page.wait_for_timeout(300)
+    menu = page.locator('[role=menu], [class*=dropdown], [class*=popup]').last
+    # The data-bar button may open a palette; pick its first choice when it does.
+    items = page.locator('[role=menuitem], [class*=menu-item]').all()
+    if items:
+        items[0].click()
+        page.wait_for_timeout(500)
+    path = save(page, 'rules-added.xlsx')
+    rules = cf_rules(load_workbook(path)['Rules'])
+    check(any(sq == 'G2:G6' and t == 'dataBar' for sq, t, *_ in rules), f'a data bar added in the editor is saved ({[(sq, t) for sq, t, *_ in rules]})')
+    check(len(rules) == 10, f'existing rules untouched when adding one ({len(rules)})')
+
+    errs = [e for e in page.errors if 'CSP' not in e]
+    check(not errs, f'no console errors in Abakion rules {errs[:3]}')
+    ctx.close()
+
+
 with sync_playwright() as p:
     browser = p.chromium.launch(args=['--no-sandbox'])
     if wanted('excel-data'):
         excel_data(browser)
+    if wanted('excel-rules'):
+        excel_rules(browser)
     browser.close()
 
 print()

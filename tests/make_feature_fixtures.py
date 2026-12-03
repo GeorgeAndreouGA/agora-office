@@ -53,6 +53,66 @@ def filters_workbook():
     wb.save(os.path.join(FIX, 'features_filter.xlsx'))
 
 
+def cf_dv_workbook():
+    from openpyxl.formatting.rule import CellIsRule, ColorScaleRule, DataBarRule, FormulaRule, IconSetRule, Rule
+    from openpyxl.styles import Font, PatternFill
+    from openpyxl.styles.differential import DifferentialStyle
+    from openpyxl.worksheet.datavalidation import DataValidation
+    import datetime
+
+    wb = Workbook()
+    ws = wb.active
+    ws.title = 'Rules'
+    ws.append(('Score', 'Scale', 'Bar', 'Icon', 'Text', 'Dup', 'Formula'))
+    for a, t, d in [(5, 'apple pie', 'x'), (55, 'banana', 'y'), (95, 'cherry', 'x'), (35, 'apple', 'z'), (75, 'date', 'y')]:
+        ws.append((a, a, a, a, t, d, a))
+    red = PatternFill(start_color='FFC7CE', end_color='FFC7CE', fill_type='solid')
+    green_font = Font(color='006100', bold=True)
+    # 1. cellIs greaterThan a number, with a fill.
+    ws.conditional_formatting.add('A2:A6', CellIsRule(operator='greaterThan', formula=['50'], fill=red))
+    # 2. cellIs between, font only.
+    ws.conditional_formatting.add('A2:A6', CellIsRule(operator='between', formula=['30', '60'], font=green_font))
+    # 3. 3-colour scale.
+    ws.conditional_formatting.add('B2:B6', ColorScaleRule(start_type='min', start_color='F8696B', mid_type='percentile', mid_value=50, mid_color='FFEB84', end_type='max', end_color='63BE7B'))
+    # 4. data bar.
+    ws.conditional_formatting.add('C2:C6', DataBarRule(start_type='min', end_type='max', color='638EC6', showValue=True))
+    # 5. icon set 3 arrows, percent thresholds.
+    ws.conditional_formatting.add('D2:D6', IconSetRule('3Arrows', 'percent', [0, 33, 67]))
+    # 6. text contains.
+    ws.conditional_formatting.add('E2:E6', Rule(type='containsText', operator='containsText', text='apple', dxf=DifferentialStyle(fill=red), formula=['NOT(ISERROR(SEARCH("apple",E2)))']))
+    # 7. duplicates.
+    ws.conditional_formatting.add('F2:F6', Rule(type='duplicateValues', dxf=DifferentialStyle(font=Font(italic=True))))
+    # 8. expression.
+    ws.conditional_formatting.add('G2:G6', FormulaRule(formula=['MOD(G2,2)=1'], font=Font(strike=True)))
+    # 9. stdDev rule: not editable in Abakion, must be kept verbatim.
+    ws.conditional_formatting.add('A2:A6', Rule(type='aboveAverage', aboveAverage=True, stdDev=1, dxf=DifferentialStyle(font=Font(color='9C0006'))))
+
+    v = wb.create_sheet('Inputs')
+    v.append(('Fruit', 'Qty', 'Ratio', 'When', 'Code', 'Ref', 'Free', 'Time'))
+    v.append(('Fig', 3, 0.5, datetime.date(2024, 5, 1), 'AB', 'x', 'y', 0.5))
+    v['J1'] = 'From'; v['J2'] = 'red'; v['J3'] = 'green'; v['J4'] = 'blue'
+    dv = DataValidation(type='list', formula1='"Fig,Olive,Grape"', allow_blank=True, showErrorMessage=True, errorTitle='Bad fruit', error='Pick from the list', promptTitle='Fruit', prompt='Choose one', showInputMessage=True)
+    dv.add('A2:A100'); v.add_data_validation(dv)
+    dv = DataValidation(type='whole', operator='between', formula1='1', formula2='10', errorStyle='warning', showErrorMessage=True)
+    dv.add('B2:B100'); v.add_data_validation(dv)
+    dv = DataValidation(type='decimal', operator='lessThan', formula1='1')
+    dv.add('C2:C100'); v.add_data_validation(dv)
+    dv = DataValidation(type='date', operator='greaterThanOrEqual', formula1='45292')  # 2024-01-01
+    dv.add('D2:D100'); v.add_data_validation(dv)
+    dv = DataValidation(type='textLength', operator='equal', formula1='2', showErrorMessage=True, error='Two letters only')
+    dv.add('E2:E100'); v.add_data_validation(dv)
+    dv = DataValidation(type='list', formula1='$J$2:$J$4', showDropDown=True)  # showDropDown=1 hides the arrow
+    dv.add('F2:F10'); dv.add('F20:F30'); v.add_data_validation(dv)
+    dv = DataValidation(type='custom', formula1='ISNUMBER(SEARCH("y",G2))')
+    dv.add('G2:G10'); v.add_data_validation(dv)
+    dv = DataValidation(type='time', operator='between', formula1='0.25', formula2='0.75')  # kept verbatim
+    dv.add('H2:H10'); v.add_data_validation(dv)
+    dv = DataValidation(type='whole', operator='greaterThan', formula1='Qty_Min')  # a defined name, not a number
+    dv.add('B200'); v.add_data_validation(dv)
+    wb.save(os.path.join(FIX, 'features_cf_dv.xlsx'))
+
+
 if __name__ == '__main__':
     filters_workbook()
+    cf_dv_workbook()
     print('feature fixtures written to', FIX)
