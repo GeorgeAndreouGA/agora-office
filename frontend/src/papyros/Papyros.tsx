@@ -40,9 +40,18 @@ export default function Papyros({ doc, onExit }: EditorProps) {
   // A stable source: a new array identity would make the editor reload the document.
   const source = useMemo(() => doc.bytes ?? ('blank' as const), [doc.bytes]);
 
+  // Set when the editor refuses to open the file: there is no document, so Save must not pretend.
+  const openFailedRef = useRef(false);
+
   const serialize = useCallback(async () => {
-    const buf = await editorRef.current?.save();
-    if (!buf) throw new Error('The editor is not ready yet.');
+    if (openFailedRef.current) throw new Error('this file did not open, so there is nothing to save.');
+    let buf: ArrayBuffer | null | undefined;
+    try {
+      buf = await editorRef.current?.save();
+    } catch (err) {
+      throw new Error(saveFailureMessage(err));
+    }
+    if (!buf) throw new Error('the document is still opening. Try again in a moment.');
     return new Uint8Array(buf);
   }, []);
 
@@ -152,6 +161,26 @@ export default function Papyros({ doc, onExit }: EditorProps) {
 
   const back = () => (session.dirty ? setConfirmLeave(true) : onExit());
 
+  // A file the editor refuses to open leaves an empty page behind its dialog. Closing the dialog
+  // goes back to the hub with the reason, instead of leaving an editor whose Save has nothing to save.
+  const openFailure = useMemo(
+    () => ({
+      title: 'This document could not be opened',
+      // The dialog asks for its message as soon as the open is refused: the earliest point we hear
+      // of it, so that is also where Ctrl+S learns there is no document behind the dialog.
+      message: (failure: { code: string }) => {
+        openFailedRef.current = true;
+        return openFailureMessage(failure.code);
+      },
+      closeLabel: 'Back to the Greek Office',
+      onDismiss: (failure: { code: string }) => {
+        toast.show(`The document was not opened (${failure.code}). Nothing was changed.`, 'error');
+        onExit();
+      },
+    }),
+    [onExit, toast],
+  );
+
   return (
     <div className="editor-shell">
       <EditorHeader
@@ -203,6 +232,7 @@ export default function Papyros({ doc, onExit }: EditorProps) {
           onTitleChange={session.rename}
           onSave={() => void session.save()}
           menu={menu}
+          openFailure={openFailure}
           onChange={(change) => {
             if (!change.source) session.markDirty();
           }}
@@ -225,4 +255,32 @@ export default function Papyros({ doc, onExit }: EditorProps) {
       />
     </div>
   );
+}
+
+/** Plain words for a document the editor refused to open, by the engine's stable code. */
+function openFailureMessage(code: string): string {
+  if (code === 'open.xml-malformed') {
+    return (
+      'Part of this file is damaged or written in a way Papyros cannot read, so it was not opened. ' +
+      'Word can often still open it: open it in Word, save it as .docx, and try again.'
+    );
+  }
+  if (/^open\.(zip-|xml-(part-size|depth|element)|part-limit|relationship-limit)/.test(code)) {
+    return 'This file is larger or more complex than Papyros can open in the browser.';
+  }
+  return (
+    'Papyros could not read this file. It may be damaged, or written by a program Papyros does not ' +
+    'understand. Open it in Word, save it as .docx, and try again.'
+  );
+}
+
+/** Plain words for a save the editor refused, keeping its own message and code for support. */
+function saveFailureMessage(err: unknown): string {
+  const e = err as { code?: unknown; message?: unknown } | null;
+  const code = typeof e?.code === 'string' ? e.code : '';
+  const detail = typeof e?.message === 'string' && e.message ? e.message : String(err);
+  if (code === 'invalidArgs') {
+    return `a form field in the document has a value it does not accept (${detail}). Fix the field and save again.`;
+  }
+  return `Papyros could not write this document (${code ? `${code}: ` : ''}${detail}). Your changes are still open here.`;
 }

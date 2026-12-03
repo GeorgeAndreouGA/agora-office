@@ -450,6 +450,39 @@ with sync_playwright() as p:
     check(not csp, f'no CSP violations in a new presentation {csp[:3]}')
     ctx.close()
 
+    # ---------- odd content in the original file never blocks Save ----------
+    for name, kept in [('dangling_rel.pptx', None), ('bad_side_part.pptx', 'ppt/custom/data.xml')]:
+        ctx, page = new_page(disable_fsa=True)
+        page.goto(BASE, wait_until='networkidle')
+        drop(page, name)
+        page.locator('.px-canvas .px-slide').wait_for(timeout=20000)
+        try:
+            with page.expect_download(timeout=30000) as dl:
+                page.get_by_role('button', name='Save', exact=True).click()
+            opath = os.path.join(OUT, f'saved-{name}')
+            dl.value.save_as(opath)
+            ok = len(Presentation(opath).slides) == len(Presentation(os.path.join(FIX, name)).slides)
+            if kept:
+                ok = ok and zipfile.ZipFile(opath).read(kept) == zipfile.ZipFile(os.path.join(FIX, name)).read(kept)
+            check(ok, f'Pinax saves {name}, passing the odd part through untouched')
+        except Exception:
+            check(False, f"Pinax saves {name} (alerts: {page.locator('.editor-alert').all_inner_texts()})")
+        ctx.close()
+
+    ctx, page = new_page(disable_fsa=True)
+    page.goto(BASE, wait_until='networkidle')
+    drop(page, 'bad_side_part.docx')
+    dialog = page.locator('.docx-dialog').first
+    dialog.wait_for(timeout=20000)
+    check('open.xml-malformed' in dialog.inner_text(), 'Papyros explains a file it cannot open')
+    page.keyboard.press('Control+s')
+    page.wait_for_timeout(800)
+    check('nothing to save' in ' '.join(page.locator('.editor-alert').all_inner_texts()), 'Save says there is nothing to save')
+    page.get_by_role('button', name='Back to the Greek Office', exact=True).click()
+    page.get_by_role('heading', name='Enter the Greek Office').wait_for(timeout=5000)
+    check(page.locator('.toast--error', has_text='was not opened').count() == 1, 'closing it returns to the hub with the reason')
+    ctx.close()
+
     # ---------- new blank documents ----------
     ctx, page = new_page()
     page.goto(BASE, wait_until='networkidle')
