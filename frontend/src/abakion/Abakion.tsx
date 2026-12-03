@@ -24,6 +24,10 @@ import { UniverSheetsConditionalFormattingPreset } from '@univerjs/preset-sheets
 import UniverPresetSheetsConditionalFormattingEnUS from '@univerjs/preset-sheets-conditional-formatting/locales/en-US';
 import { UniverSheetsDataValidationPreset } from '@univerjs/preset-sheets-data-validation';
 import UniverPresetSheetsDataValidationEnUS from '@univerjs/preset-sheets-data-validation/locales/en-US';
+import { UniverSheetsHyperLinkPreset } from '@univerjs/preset-sheets-hyper-link';
+import UniverPresetSheetsHyperLinkEnUS from '@univerjs/preset-sheets-hyper-link/locales/en-US';
+import { UniverSheetsNotePreset } from '@univerjs/preset-sheets-note';
+import UniverPresetSheetsNoteEnUS from '@univerjs/preset-sheets-note/locales/en-US';
 import UniverPresetSheetsFindReplaceEnUS from '@univerjs/preset-sheets-find-replace/locales/en-US';
 import '@univerjs/preset-sheets-core/lib/index.css';
 import '@univerjs/preset-sheets-filter/lib/index.css';
@@ -31,6 +35,8 @@ import '@univerjs/preset-sheets-sort/lib/index.css';
 import '@univerjs/preset-sheets-find-replace/lib/index.css';
 import '@univerjs/preset-sheets-conditional-formatting/lib/index.css';
 import '@univerjs/preset-sheets-data-validation/lib/index.css';
+import '@univerjs/preset-sheets-hyper-link/lib/index.css';
+import '@univerjs/preset-sheets-note/lib/index.css';
 import './abakion.css';
 import { ConfirmDialog } from '../components/ConfirmDialog';
 import { EditorHeader } from '../components/EditorHeader';
@@ -41,6 +47,7 @@ import type { EditorProps } from '../lib/types';
 import { captureSheetExtensions, restoreSheetExtensions } from './extensions';
 import { registerSheetFonts } from './fonts';
 import { readSheetDocs, readStylesDoc } from './sheetxml';
+import { readWorkbookNotes } from './notesparts';
 import { blankWorkbook, readXlsx, type SheetKept, sheetToCsv, univerToXlsx, workbookToUniver } from './xlsx';
 
 // Olive primary scale for the Univer chrome, matching the Greek Office palette.
@@ -174,7 +181,7 @@ export default function Abakion({ doc, onExit }: EditorProps) {
               : 'Charts, pictures and shapes in this workbook could not be read and are not shown.',
           );
         }
-        const imported = workbookToUniver(wb, workbookName, LocaleType.EN_US, readSheetDocs(doc.bytes), readStylesDoc(doc.bytes));
+        const imported = workbookToUniver(wb, workbookName, LocaleType.EN_US, readSheetDocs(doc.bytes), readStylesDoc(doc.bytes), readWorkbookNotes(doc.bytes));
         idMapRef.current = imported.idMap;
         keptRef.current = imported.kept;
         data = imported.data;
@@ -203,6 +210,8 @@ export default function Abakion({ doc, onExit }: EditorProps) {
             UniverPresetSheetsFindReplaceEnUS,
             UniverPresetSheetsConditionalFormattingEnUS,
             UniverPresetSheetsDataValidationEnUS,
+            UniverPresetSheetsHyperLinkEnUS,
+            UniverPresetSheetsNoteEnUS,
           ),
         },
         theme: oliveTheme,
@@ -222,6 +231,9 @@ export default function Abakion({ doc, onExit }: EditorProps) {
           // Start > Conditional formatting; Data > Data validation.
           UniverSheetsConditionalFormattingPreset(),
           UniverSheetsDataValidationPreset(),
+          // Insert > Link (Ctrl+K) and cell notes (right-click > Add note).
+          UniverSheetsHyperLinkPreset(),
+          UniverSheetsNotePreset(),
         ],
       });
       univer = created.univer;

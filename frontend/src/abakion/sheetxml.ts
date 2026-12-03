@@ -57,6 +57,8 @@ export function parseRange(ref: string | null | undefined): CellRange | null {
   const a = cell(parts[0]);
   const b = cell(parts[1] ?? parts[0]);
   if (!a || !b) return null;
+  // A lone "A" or "5" is not a reference; whole columns and rows need both ends ("A:A", "5:5").
+  if (parts.length === 1 && (a.col === null || a.row === null)) return null;
   // Both ends must be the same kind: cells, whole columns or whole rows.
   if ((a.col === null) !== (b.col === null) || (a.row === null) !== (b.row === null)) return null;
   const r1 = a.row ?? 0;

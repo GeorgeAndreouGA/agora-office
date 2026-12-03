@@ -112,7 +112,31 @@ def cf_dv_workbook():
     wb.save(os.path.join(FIX, 'features_cf_dv.xlsx'))
 
 
+def links_notes_workbook():
+    from openpyxl.comments import Comment
+    from openpyxl.worksheet.hyperlink import Hyperlink
+    wb = Workbook()
+    ws = wb.active
+    ws.title = 'Links'
+    ws['A1'] = 'Example site'
+    ws['A1'].hyperlink = 'https://example.com/path?q=1&r=2'
+    ws['A2'] = 'Mail us'
+    ws['A2'].hyperlink = 'mailto:info@example.com'
+    ws['A3'] = 'Go to totals'
+    ws['A3'].hyperlink = Hyperlink(ref='A3', location="'Other sheet'!B3", display='Go to totals')
+    ws['A4'] = 'Name link'
+    ws['A4'].hyperlink = Hyperlink(ref='A4', location='SomeName')
+    ws['B1'] = 42
+    ws['B1'].comment = Comment('Checked by the treasurer', 'Kleon')
+    ws['C5'].comment = Comment('Empty cell with a note\nsecond line', 'Kleon')
+    o = wb.create_sheet('Other sheet')
+    o['B3'] = 'Totals here'
+    wb.save(os.path.join(FIX, 'features_links_notes.xlsx'))
+
+
+
 if __name__ == '__main__':
     filters_workbook()
     cf_dv_workbook()
+    links_notes_workbook()
     print('feature fixtures written to', FIX)

@@ -53,7 +53,7 @@ describe('parseRange', () => {
     expect(parseRange('2:4')).toEqual({ startRow: 1, startColumn: 0, endRow: 3, endColumn: 16_383 });
   });
   it('rejects malformed and out-of-grid refs', () => {
-    for (const bad of [null, undefined, '', 'A0', 'A1:B2:C3', 'XFE1', 'A1048577', 'A1:C', '1:A', 'hello', 'A1;B2', '#REF!']) {
+    for (const bad of [null, undefined, '', 'A0', 'A1:B2:C3', 'XFE1', 'A1048577', 'A1:C', '1:A', 'hello', 'A1;B2', '#REF!', 'bad', 'A', '5']) {
       expect(parseRange(bad as string)).toBeNull();
     }
   });

@@ -6,7 +6,7 @@ Run with the app served at BASE (same as tests/e2e.py), after tests/make_feature
   python3 tests/features_e2e.py http://127.0.0.1:8090/something/ [section ...]
 
 Sections: excel-data (sort, filter, find & replace), excel-rules (conditional formatting and
-data validation). With no section names, all run.
+data validation), excel-links (hyperlinks and notes). With no section names, all run.
 Each saved file is re-read with openpyxl / python-docx / python-pptx, so what is checked is what
 Office will open, not just what the editor shows.
 """
@@ -355,12 +355,75 @@ def excel_rules(browser):
     ctx.close()
 
 
+def excel_links(browser):
+    from openpyxl import load_workbook
+
+    ctx, page = new_page(browser)
+    open_fixture(page, 'features_links_notes.xlsx')
+    page.locator('.hdr__app', has_text='Abakion').wait_for(timeout=20000)
+    grid = Grid(page)
+    # The fixture stores its notes where openpyxl puts them, which ExcelJS alone cannot open.
+    check(page.get_by_text('could not be opened').count() == 0, 'a workbook with notes at openpyxl part names opens')
+    check(page.locator('.hdr__pill--dirty').count() == 0, 'opening links and notes does not mark the workbook unsaved')
+
+    path = save(page, 'links-roundtrip.xlsx')
+    ws = load_workbook(path)['Links']
+    check(ws['A1'].hyperlink is not None and ws['A1'].hyperlink.target == 'https://example.com/path?q=1&r=2', f"web link kept ({ws['A1'].hyperlink and ws['A1'].hyperlink.target})")
+    check(ws['A2'].hyperlink is not None and ws['A2'].hyperlink.target == 'mailto:info@example.com', 'mail link kept')
+    check(ws['A3'].hyperlink is not None and ws['A3'].hyperlink.location == "'Other sheet'!B3", f"link to another sheet kept ({ws['A3'].hyperlink and ws['A3'].hyperlink.location})")
+    check(ws['A4'].hyperlink is not None and ws['A4'].hyperlink.location == 'SomeName', 'link to a defined name kept')
+    check(ws['A3'].value == 'Go to totals', 'linked cell keeps its text')
+    check(ws['B1'].comment is not None and 'Checked by the treasurer' in ws['B1'].comment.text, f"note on a filled cell kept ({ws['B1'].comment and ws['B1'].comment.text!r})")
+    check(ws['C5'].comment is not None and ws['C5'].comment.text.replace('\r', '') == 'Empty cell with a note\nsecond line', 'note on an empty cell kept, with its line break')
+    check(ws['B1'].value == 42, 'a noted cell keeps its value')
+
+    # Add a note (right-click > Add Note) and a link (Ctrl+K) in the editor.
+    grid.click(3, 0)
+    x, y = grid.xy(3, 0)
+    page.mouse.click(x, y, button='right')
+    page.wait_for_timeout(500)
+    page.get_by_role('button', name='Add Note').click()
+    page.wait_for_timeout(600)
+    page.keyboard.type('Added in Abakion')
+    page.wait_for_timeout(300)
+    grid.click(6, 6)
+    page.wait_for_timeout(500)
+    grid.click(3, 2)
+    page.keyboard.press('Control+k')
+    page.wait_for_timeout(600)
+    page.get_by_placeholder('Enter label').fill('Greek Office')
+    page.get_by_placeholder('Enter link').fill('https://example.org/agora')
+    page.get_by_role('button', name='Confirm').click()
+    page.wait_for_timeout(600)
+    # A link that must never be written: javascript:.
+    grid.click(3, 3)
+    page.keyboard.press('Control+k')
+    page.wait_for_timeout(600)
+    page.get_by_placeholder('Enter label').fill('Evil')
+    page.get_by_placeholder('Enter link').fill('javascript:alert(1)')
+    page.get_by_role('button', name='Confirm').click()
+    page.wait_for_timeout(600)
+    page.keyboard.press('Escape')
+    path = save(page, 'links-added.xlsx')
+    ws = load_workbook(path)['Links']
+    check(ws['D1'].comment is not None and 'Added in Abakion' in ws['D1'].comment.text, f"a note added in the editor is saved ({ws['D1'].comment and ws['D1'].comment.text!r})")
+    check(ws['D3'].hyperlink is not None and ws['D3'].hyperlink.target == 'https://example.org/agora' and ws['D3'].value == 'Greek Office', f"a link added with Ctrl+K is saved ({ws['D3'].hyperlink and ws['D3'].hyperlink.target}, {ws['D3'].value!r})")
+    check(ws['D4'].hyperlink is None or not str(ws['D4'].hyperlink.target or '').lower().startswith('javascript'), 'a javascript: link is never written to the file')
+    check(ws['B1'].comment is not None and ws['A3'].hyperlink is not None, 'existing notes and links survive the edits')
+
+    errs = [e for e in page.errors if 'CSP' not in e]
+    check(not errs, f'no console errors with links and notes {errs[:3]}')
+    ctx.close()
+
+
 with sync_playwright() as p:
     browser = p.chromium.launch(args=['--no-sandbox'])
     if wanted('excel-data'):
         excel_data(browser)
     if wanted('excel-rules'):
         excel_rules(browser)
+    if wanted('excel-links'):
+        excel_links(browser)
     browser.close()
 
 print()

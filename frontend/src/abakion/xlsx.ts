@@ -13,7 +13,8 @@ import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate';
 import { numfmt, type FUniver, type ICellData, type IStyleData, type IWorkbookData, type IWorksheetData } from '@univerjs/presets';
 import { parseThemePalette, resolveColor, toArgb, type ExcelColor } from './colors';
 import { FILTER_RESOURCE, filtersFromResources, readAutoFilter, withAutoFilterXml, type AutoFilter } from './filter';
-import { formatRange, patchPackage } from './sheetxml';
+import { columnLetters, formatRange, patchPackage } from './sheetxml';
+import { withCanonicalNoteParts } from './notesparts';
 import {
   CF_RESOURCE,
   cfFromResources,
@@ -34,6 +35,20 @@ import {
   withValidationsXml,
   type ValidationRule,
 } from './validation';
+
+import {
+  cellLink,
+  linkCell,
+  locationToUniver,
+  NOTE_RESOURCE,
+  noteText,
+  notesFromResources,
+  notesResource,
+  readInternalLinks,
+  univerToExcelLink,
+  withInternalLinksXml,
+  type SheetNote,
+} from './links';
 
 /** What a sheet had that the editor cannot show, kept to be written back on save. */
 export interface SheetKept {
@@ -110,12 +125,6 @@ function formulaOut(formula: string): string {
     .replace(WORKSHEET_RE, (_m, fn: string) => `_xlfn._xlws.${fn.toUpperCase()}(`);
 }
 
-// Allow-list for hyperlink targets written to the file. "#..." is an in-workbook link, which ExcelJS
-// writes as a location (documented form: '#\'Sheet2\'!A1'). Anything else (javascript:, data:,
-// vbscript:, file:, ...) is dropped and the cell keeps just its text.
-// Limitation: ExcelJS only reads external (r:id) hyperlinks, so an in-workbook link that came from
-// a loaded file is not imported and cannot round-trip; only links already held by the editor can.
-const SAFE_LINK_RE = /^(?:https?:|mailto:|tel:|ftp:|#)/i;
 
 function safeSheetName(name: string, taken: Set<string>): string {
   // Excel rejects names that begin or end with an apostrophe, and "History" is reserved for the
@@ -208,7 +217,9 @@ export interface ReadResult {
   droppedDrawings: boolean;
 }
 
-export async function readXlsx(bytes: Uint8Array): Promise<ReadResult> {
+export async function readXlsx(original: Uint8Array): Promise<ReadResult> {
+  // Notes at part names ExcelJS does not look for make it fail on the whole file.
+  const bytes = withCanonicalNoteParts(original) ?? original;
   let first: unknown;
   try {
     return { workbook: await loadExcel(bytes), droppedDrawings: false };
@@ -323,7 +334,7 @@ function cellToUniver(cell: ExcelJS.Cell): ICellData | null {
     case V.Hyperlink: {
       const h = value as ExcelJS.CellHyperlinkValue;
       const text = typeof h.text === 'string' ? h.text : (h.text as unknown as ExcelJS.CellRichTextValue)?.richText?.map((r) => r.text).join('') ?? '';
-      return { v: text, t: CELL_STRING, custom: { hl: h.hyperlink } };
+      return linkCell(text, h.hyperlink, (h as { tooltip?: string }).tooltip);
     }
     case V.RichText:
       return { v: (value as ExcelJS.CellRichTextValue).richText.map((r) => r.text).join(''), t: CELL_STRING };
@@ -358,6 +369,7 @@ export function workbookToUniver(
   locale: string,
   sheetDocs: Map<string, Document> = new Map(),
   stylesDoc: Document | null = null,
+  rawNotes: Map<string, { row: number; col: number; text: string }[]> | null = null,
 ): ImportResult {
   const theme = parseThemePalette((wb as unknown as { _themes?: Record<string, string> })._themes?.theme1);
   const styles: Record<string, IStyleData> = {};
@@ -391,6 +403,8 @@ export function workbookToUniver(
   const validations: Record<string, ValidationRule[]> = {};
   const kept = new Map<string, SheetKept>();
   const dxfs = readDxfs(stylesDoc, theme);
+  const notes: Record<string, SheetNote[]> = {};
+  const sheetIdByName = new Map(wb.worksheets.map((w) => [w.name, `sheet-${w.id}`]));
 
   wb.worksheets.forEach((ws) => {
     const id = `sheet-${ws.id}`;
@@ -426,6 +440,10 @@ export function workbookToUniver(
         rowData[r - 1] = { ...(rowData[r - 1] ?? {}), h: ptToPx(row.height) };
       }
       row.eachCell({ includeEmpty: true }, (cell, c) => {
+        if (!rawNotes) {
+          const note = cell.type === ExcelJS.ValueType.Merge ? '' : noteText(cell.note);
+          if (note) (notes[id] ??= []).push({ id: `note-${id}-${r}-${c}`, row: r - 1, col: c - 1, width: 160, height: 72, note });
+        }
         const data = cellToUniver(cell);
         const s = cell.type === ExcelJS.ValueType.Merge ? undefined : styleOf(cell.style);
         if (!data && !s) return;
@@ -434,6 +452,21 @@ export function workbookToUniver(
         (cellData[r - 1] ??= {})[c - 1] = out;
         if (c > maxCol) maxCol = c;
       });
+    }
+
+    for (const n of rawNotes?.get(ws.name) ?? []) {
+      (notes[id] ??= []).push({ id: `note-${id}-${n.row}-${n.col}`, row: n.row, col: n.col, width: 160, height: 72, note: n.text });
+    }
+    if (raw) {
+      // Links to places in this workbook (ExcelJS reads only links to addresses).
+      for (const l of readInternalLinks(raw)) {
+        const existing = cellData[l.row]?.[l.col];
+        if (existing?.f) continue; // a formula's result cannot also hold a link
+        const shown = existing?.v !== undefined && existing.v !== null ? String(existing.v) : (l.display ?? l.location);
+        const linked = linkCell(shown, locationToUniver(l.location, sheetIdByName), l.tooltip);
+        (cellData[l.row] ??= {})[l.col] = existing?.s ? { ...linked, s: existing.s } : linked;
+        if (l.col + 1 > maxCol) maxCol = l.col + 1;
+      }
     }
 
     for (let c = 1; c <= ws.columnCount; c++) {
@@ -496,6 +529,7 @@ export function workbookToUniver(
         ...(Object.keys(filters).length ? [{ name: FILTER_RESOURCE, data: JSON.stringify(filters) }] : []),
         ...(Object.keys(condFormats).length ? [{ name: CF_RESOURCE, data: JSON.stringify(condFormats) }] : []),
         ...(Object.keys(validations).length ? [{ name: VALIDATION_RESOURCE, data: JSON.stringify(validations) }] : []),
+        ...(Object.keys(notes).length ? [{ name: NOTE_RESOURCE, data: notesResource(notes) }] : []),
       ],
     },
     idMap,
@@ -591,6 +625,8 @@ function resetWorksheet(ws: ExcelJS.Worksheet) {
     row.eachCell({ includeEmpty: true }, (cell) => {
       cell.value = null;
       cell.style = {};
+      // Notes come back from the editor's own list on save.
+      delete (cell as unknown as { _comment?: unknown })._comment;
     });
     (row as { height?: number }).height = undefined;
     row.hidden = false;
@@ -644,10 +680,20 @@ export async function univerToXlsx(
   // Per saved sheet name: what Abakion writes into its XML after ExcelJS.
   const sheetPatches = new Map<string, { cf: CfEntry[]; cfKept: SheetCf['kept']; dv: ValidationRule[]; dvKept: string[] }>();
 
+  const noteLists = notesFromResources(snapshot.resources);
+  const internalLinks = new Map<string, { ref: string; location: string }[]>();
+  // Final sheet names first: links in one sheet can point at any other.
+  const finalNames = new Map<string, string>();
+  snapshot.sheetOrder.forEach((sheetId, order) => {
+    const sd = snapshot.sheets[sheetId] as Partial<IWorksheetData> | undefined;
+    if (sd) finalNames.set(sheetId, safeSheetName(sd.name ?? `Sheet${order + 1}`, takenNames));
+  });
+
   snapshot.sheetOrder.forEach((sheetId, order) => {
     const sd = snapshot.sheets[sheetId] as Partial<IWorksheetData>;
     if (!sd) return;
-    const name = safeSheetName(sd.name ?? `Sheet${order + 1}`, takenNames);
+    const name = finalNames.get(sheetId)!;
+    const links: { ref: string; location: string }[] = [];
 
     const mapped = idMap.get(sheetId);
     let ws = mapped !== undefined ? wb.getWorksheet(mapped) : undefined;
@@ -692,18 +738,31 @@ export async function univerToXlsx(
           continue;
         }
         if (v === null || v === undefined || v === '') continue;
-        const hl = (cd.custom as { hl?: string } | undefined)?.hl;
+        const rawLink = cellLink(cd);
+        const hl = rawLink ? univerToExcelLink(rawLink, finalNames) : null;
         if (cd.t === CELL_NUMBER || (cd.t !== CELL_STRING && typeof v === 'number')) {
           const n = typeof v === 'number' ? v : Number(v);
           cell.value = Number.isFinite(n) ? n : String(v);
         } else if (cd.t === CELL_BOOLEAN || typeof v === 'boolean') {
           cell.value = v === true || v === 1 || v === 'TRUE' || v === 'true';
-        } else if (hl && SAFE_LINK_RE.test(hl)) {
+        } else if (hl?.startsWith('#')) {
+          // In-workbook links are written as a location by Abakion (below), not as ExcelJS relationships.
+          cell.value = String(v);
+          links.push({ ref: `${columnLetters(c)}${r + 1}`, location: hl.slice(1) });
+        } else if (hl) {
           cell.value = { text: String(v), hyperlink: hl };
         } else {
           cell.value = String(v);
         }
       }
+    }
+
+    if (links.length) internalLinks.set(name, links);
+    for (const n of noteLists[sheetId] ?? []) {
+      if (n.note.trim() === '') continue;
+      const cell = ws.getCell(n.row + 1, n.col + 1);
+      if (cell.type === ExcelJS.ValueType.Merge) continue;
+      cell.note = n.note;
     }
 
     for (const m of sd.mergeData ?? []) {
@@ -800,6 +859,7 @@ export async function univerToXlsx(
         xml = withConditionalFormatsXml(xml, cf);
         xml = withValidationsXml(xml, patch.dv, patch.dvKept);
       }
+      xml = withInternalLinksXml(xml, internalLinks.get(sheetName) ?? []);
       pkg.write(part, xml);
     }
     if (stylesXml && added.length) pkg.write('xl/styles.xml', withDxfs(stylesXml, added));
