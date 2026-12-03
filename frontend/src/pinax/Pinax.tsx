@@ -14,7 +14,29 @@ import { type FontRegistry, loadFonts } from './fonts';
 import { useHistory } from './history';
 import { MediaStore } from './media';
 import { type Align, type Deck, type DeckState, type RunProps, type ShapeEl, type Slide, type SlideElement, type TextBody, type Xfrm, EMU_PER_PX, isTextual } from './model';
-import { SHAPE_CHOICES, copiesOf, deleteElements, duplicateSlide, newPicture, newShape, newSlide, newTextBox, reorder, withFill, withLine, type ZMove } from './ops';
+import {
+  SHAPE_CHOICES,
+  alignElements,
+  canTurn,
+  copiesOf,
+  deleteElements,
+  distributeElements,
+  duplicateSlide,
+  flipElements,
+  groupElements,
+  groupProblem,
+  newPicture,
+  newShape,
+  newSlide,
+  newTextBox,
+  reorder,
+  rotateElements,
+  ungroupElements,
+  withFill,
+  withLine,
+  type AlignHow,
+  type ZMove,
+} from './ops';
 import { blankDeckBytes } from './pptx/blank';
 import { DeckError, openDeck } from './pptx/read';
 import { type Color, cssColor } from './pptx/theme';
@@ -273,6 +295,39 @@ function PinaxEditor({ doc, onExit, loaded }: EditorProps & { loaded: Loaded }) 
     setSelection(new Set(copies.map((c) => c.id)));
   };
   const arrange = (move: ZMove) => setSlide(reorder(slide, selection, move));
+  const align = (how: AlignHow) => setSlide(alignElements(slide, selection, how, deck.size));
+  const distribute = (axis: 'h' | 'v') => setSlide(distributeElements(slide, selection, axis, deck.size));
+  const turnable = selectedEls.some(canTurn);
+  const turn = (fn: (s: Slide) => Slide) => {
+    if (!turnable) {
+      toast.show('Tables and charts cannot be rotated or flipped.', 'info');
+      return;
+    }
+    setEditing(null);
+    setSlide(fn(slide));
+  };
+  const group = () => {
+    const problem = groupProblem(selectedEls);
+    if (problem) {
+      toast.show(problem, 'info');
+      return;
+    }
+    const r = groupElements(slide, selection);
+    if (!r) return;
+    setEditing(null);
+    setSlide(r.slide);
+    setSelection(new Set([r.group.id]));
+  };
+  const ungroup = () => {
+    const r = ungroupElements(slide, selection);
+    if (!r) {
+      toast.show('Select a group to ungroup it.', 'info');
+      return;
+    }
+    setEditing(null);
+    setSlide(r.slide);
+    setSelection(new Set(r.ids));
+  };
   const nudge = (dx: number, dy: number) =>
     setSlide(
       {
@@ -390,6 +445,10 @@ function PinaxEditor({ doc, onExit, loaded }: EditorProps & { loaded: Loaded }) 
         const copies = copiesOf(clipboard.current, clipboard.current.some((c) => slide.elements.some((x) => x.id === c.id)) ? 182880 : 0);
         setSlide({ ...slide, elements: [...slide.elements, ...copies], changed: true });
         setSelection(new Set(copies.map((c) => c.id)));
+      } else if (mod && k.toLowerCase() === 'g' && selection.size) {
+        e.preventDefault();
+        if (e.shiftKey) ungroup();
+        else group();
       } else if (mod && k.toLowerCase() === 'a') {
         e.preventDefault();
         setSelection(new Set(slide.elements.map((x) => x.id)));
@@ -605,6 +664,54 @@ function PinaxEditor({ doc, onExit, loaded }: EditorProps & { loaded: Loaded }) 
             </button>
             <button type="button" onClick={() => arrange('back')}>
               Send to back
+            </button>
+          </Menu>
+          <Menu label="Align" title="Line up the selected objects (against the slide when one is selected)" disabled={!selection.size}>
+            <button type="button" onClick={() => align('left')}>
+              Align left
+            </button>
+            <button type="button" onClick={() => align('center')}>
+              Align centre
+            </button>
+            <button type="button" onClick={() => align('right')}>
+              Align right
+            </button>
+            <button type="button" onClick={() => align('top')}>
+              Align top
+            </button>
+            <button type="button" onClick={() => align('middle')}>
+              Align middle
+            </button>
+            <button type="button" onClick={() => align('bottom')}>
+              Align bottom
+            </button>
+            <button type="button" onClick={() => distribute('h')}>
+              Distribute horizontally
+            </button>
+            <button type="button" onClick={() => distribute('v')}>
+              Distribute vertically
+            </button>
+          </Menu>
+          <Menu label="Rotate" title="Rotate or flip the selected objects" disabled={!selection.size}>
+            <button type="button" onClick={() => turn((s) => rotateElements(s, selection, 90))}>
+              Rotate right 90°
+            </button>
+            <button type="button" onClick={() => turn((s) => rotateElements(s, selection, -90))}>
+              Rotate left 90°
+            </button>
+            <button type="button" onClick={() => turn((s) => flipElements(s, selection, 'v'))}>
+              Flip vertical
+            </button>
+            <button type="button" onClick={() => turn((s) => flipElements(s, selection, 'h'))}>
+              Flip horizontal
+            </button>
+          </Menu>
+          <Menu label="Group" title="Group or ungroup objects" disabled={!selection.size}>
+            <button type="button" onClick={group}>
+              Group (Ctrl+G)
+            </button>
+            <button type="button" onClick={ungroup}>
+              Ungroup (Ctrl+Shift+G)
             </button>
           </Menu>
           <button type="button" className="px-tb" disabled={!selection.size} onClick={removeSelected} title="Delete (Del)" aria-label="Delete selection">

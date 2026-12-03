@@ -10,11 +10,11 @@
 import { strFromU8, unzipSync } from 'fflate';
 import { GateError, inspectPackage, isSafeProlog } from '../../lib/fileGate';
 import type { MediaStore } from '../media';
-import type { Deck, DeckState, Paragraph, RunProps, Slide, SlideElement, TableEl, TextBody, Xfrm } from '../model';
+import type { Deck, DeckState, GroupEl, Paragraph, RunProps, Slide, SlideElement, TableEl, TextBody, Xfrm } from '../model';
 import { CT, PkgWriter, REL, resolveTarget, type Pkg } from './package';
 import { readRunProps } from './read';
 import type { Color, Fill, Line } from './theme';
-import { NS, attr, insertOrdered, is, kid, kids, make, parseXml, path, removeKids, setAttr } from './xml';
+import { NS, attr, esc, insertOrdered, is, kid, kids, make, parseXml, path, removeKids, setAttr } from './xml';
 
 export class SaveError extends Error {}
 
@@ -204,6 +204,7 @@ function maxShapeId(tree: Element): number {
 
 /** The XML for one element in the target slide: its original node, cloned and patched. */
 function elementNode(ctx: PatchCtx, el: SlideElement): Element {
+  if (el.type === 'group' && el.built) return builtGroupNode(ctx, el);
   const node = ctx.doc.importNode(el.xml!, true) as Element;
   stripNsDecl(node);
   remapRelIds(ctx, node, el.owner);
@@ -212,6 +213,23 @@ function elementNode(ctx: PatchCtx, el: SlideElement): Element {
     ? kids(node).map((b) => kids(b)[0]).filter((x): x is Element => !!x)
     : [node];
   for (const t of targets) patchElement(ctx, t, el);
+  return node;
+}
+
+/** A group made in Pinax: a new p:grpSp around its children, each written as on a slide. */
+function builtGroupNode(ctx: PatchCtx, el: GroupEl): Element {
+  const doc = ctx.doc;
+  const n = (v: number) => String(Math.round(v));
+  const x = el.xfrm;
+  const rot = Math.round(x.rot * 60000) % 21600000;
+  const node = importFragment(
+    doc,
+    `<p:grpSp xmlns:a="${NS.a}" xmlns:r="${NS.r}" xmlns:p="${NS.p}"><p:nvGrpSpPr><p:cNvPr id="${ctx.nextId++}" name="${esc(el.name || 'Group')}"/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr>` +
+      `<p:grpSpPr><a:xfrm${rot ? ` rot="${rot < 0 ? rot + 21600000 : rot}"` : ''}${x.flipH ? ' flipH="1"' : ''}${x.flipV ? ' flipV="1"' : ''}>` +
+      `<a:off x="${n(x.x)}" y="${n(x.y)}"/><a:ext cx="${n(Math.max(0, x.w))}" cy="${n(Math.max(0, x.h))}"/>` +
+      `<a:chOff x="${n(el.child.x)}" y="${n(el.child.y)}"/><a:chExt cx="${n(el.child.w)}" cy="${n(el.child.h)}"/></a:xfrm></p:grpSpPr></p:grpSp>`,
+  );
+  for (const c of el.children) node.appendChild(elementNode(ctx, c));
   return node;
 }
 

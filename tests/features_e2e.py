@@ -6,11 +6,11 @@ Run with the app served at BASE (same as tests/e2e.py), after tests/make_feature
   python3 tests/features_e2e.py http://127.0.0.1:8090/something/ [section ...]
 
 Sections: excel-data (sort, filter, find & replace), excel-rules (conditional formatting and
-data validation), excel-links (hyperlinks and notes), word-find (Find & Replace and Word Count in Papyros). With no section names, all run.
+data validation), excel-links (hyperlinks and notes), word-find (Find & Replace and Word Count in Papyros), pinax-arrange (align, rotate, group). With no section names, all run.
 Each saved file is re-read with openpyxl / python-docx / python-pptx, so what is checked is what
 Office will open, not just what the editor shows.
 """
-import base64, os, sys, zipfile, re
+import base64, os, re, shutil, subprocess, sys, zipfile
 from playwright.sync_api import sync_playwright
 
 BASE = sys.argv[1] if len(sys.argv) > 1 else 'http://127.0.0.1:8090/something/'
@@ -60,6 +60,12 @@ def open_fixture(page, name):
     page.goto(BASE, wait_until='networkidle')
     data = base64.b64encode(open(os.path.join(FIX, name), 'rb').read()).decode()
     page.evaluate(DROP_JS, [name, data])
+
+
+def open_fixture_path(page, path):
+    page.goto(BASE, wait_until='networkidle')
+    data = base64.b64encode(open(path, 'rb').read()).decode()
+    page.evaluate(DROP_JS, [os.path.basename(path), data])
 
 
 def save(page, out_name):
@@ -540,6 +546,115 @@ def word_find(browser):
     ctx.close()
 
 
+def pinax_arrange(browser):
+    """Pinax Align, Distribute, Rotate/Flip and Group/Ungroup, checked in the saved file."""
+    from pptx import Presentation
+    from pptx.util import Inches
+    print('--- PowerPoint: align, rotate, group ---')
+    ctx, page = new_page(browser)
+    open_fixture(page, 'features_arrange.pptx')
+    page.locator('.hdr__app', has_text='Pinax').wait_for(timeout=20000)
+    page.locator('.px-canvas .px-slide').wait_for(timeout=20000)
+    page.wait_for_timeout(800)
+    top = lambda text: page.locator('.px-canvas [data-top]', has_text=text).first
+    tb = page.locator('.px-toolbar')
+
+    def menu(label, item):
+        tb.get_by_role('button', name=f'{label} ▾').click()
+        tb.get_by_role('button', name=item, exact=True).click()
+        page.wait_for_timeout(250)
+
+    def select(*texts):
+        page.locator('.px-canvas').click(position={'x': 3, 'y': 3})
+        for i, t in enumerate(texts):
+            top(t).click(modifiers=['Shift'] if i else [])
+        page.wait_for_timeout(150)
+
+    def toast_has(text):
+        try:
+            page.locator('.toast', has_text=text).first.wait_for(timeout=3000)
+            return True
+        except Exception:
+            return False
+
+    check(tb.get_by_role('button', name='Align ▾').is_disabled(), 'Align is off with nothing selected')
+    select('Alpha', 'Beta', 'Gamma')
+    menu('Align', 'Align top')
+    menu('Align', 'Distribute horizontally')
+
+    select('Beta')
+    menu('Rotate', 'Rotate right 90°')
+    menu('Rotate', 'Flip horizontal')
+
+    select('Cell')
+    menu('Rotate', 'Rotate right 90°')
+    check(toast_has('cannot be rotated'), 'a table alone cannot be rotated, and Pinax says so')
+    select('Cell', 'Alpha')
+    page.keyboard.press('Control+g')
+    check(toast_has('cannot be grouped'), 'a table cannot be grouped, and Pinax says so')
+    select('Alpha')
+    page.keyboard.press('Control+g')
+    check(toast_has('two or more'), 'one object alone is not grouped')
+
+    before = page.locator('.px-canvas [data-top]').count()
+    select('Alpha', 'Gamma')
+    page.keyboard.press('Control+g')
+    page.wait_for_timeout(300)
+    after = page.locator('.px-canvas [data-top]').count()
+    check(after == before - 1, f'Ctrl+G makes one object of two ({before} -> {after})')
+    page.keyboard.press('ArrowRight')
+    page.wait_for_timeout(200)
+
+    # Undo and redo the group.
+    page.keyboard.press('Control+z')
+    page.keyboard.press('Control+z')
+    page.wait_for_timeout(200)
+    check(page.locator('.px-canvas [data-top]').count() == before, 'Undo takes the group apart again')
+    page.keyboard.press('Control+y')
+    page.keyboard.press('Control+y')
+    page.wait_for_timeout(200)
+    check(page.locator('.px-canvas [data-top]').count() == after, 'Redo groups them again')
+
+    select('Delta')
+    menu('Group', 'Ungroup (Ctrl+Shift+G)')
+    check(page.locator('.px-canvas [data-top]').count() == after + 1, 'Ungroup splits a group saved by PowerPoint')
+    page.wait_for_timeout(300)
+
+    path = save(page, 'arrange.pptx')
+    sl = Presentation(path).slides[0]
+    by = {sh.name: sh for sh in sl.shapes}
+    groups = [sh for sh in sl.shapes if sh.shape_type == 6]
+    check(len(groups) == 1 and sorted(c.name for c in groups[0].shapes) == ['Alpha', 'Gamma'], f'the new group holds Alpha and Gamma ({[ [c.name for c in g.shapes] for g in groups]})')
+    g = groups[0] if groups else None
+    if g is not None:
+        kids = {c.name: c for c in g.shapes}
+        check(g.left == Inches(1) + 38100 and g.top == Inches(1), f'the group moved as one ({g.left}, {g.top})')
+        check(kids['Alpha'].top == kids['Gamma'].top == Inches(1), f'Align top lined them up ({kids["Alpha"].top}, {kids["Gamma"].top})')
+        check(kids['Alpha'].left == Inches(1) and kids['Gamma'].left == Inches(8), 'Distribute kept the outermost two in place')
+    beta = by.get('Beta')
+    check(beta is not None and beta.top == Inches(1) and beta.left == Inches(4), f'Distribute horizontally gave equal gaps ({beta and beta.left})')
+    xfrm = beta._element.spPr.find('{http://schemas.openxmlformats.org/drawingml/2006/main}xfrm') if beta is not None else None
+    check(xfrm is not None and xfrm.get('rot') == str(270 * 60000) and xfrm.get('flipH') == '1', f'rotate then flip is saved as PowerPoint writes it ({xfrm is not None and dict(xfrm.attrib)})')
+    check('Delta' in by and 'Epsilon' in by and by['Delta'].left == Inches(10) and by['Epsilon'].left == Inches(11.5), 'ungrouped shapes stay where they were')
+    check('Saved group' not in by, 'the ungrouped group is gone from the file')
+    tbl = [sh for sh in sl.shapes if sh.has_table]
+    check(len(tbl) == 1 and tbl[0]._element.find('.//{http://schemas.openxmlformats.org/drawingml/2006/main}xfrm') is None, 'the table was not rotated')
+    ids = [int(e.get('id')) for e in sl.shapes._spTree.iter('{http://schemas.openxmlformats.org/presentationml/2006/main}cNvPr')]
+    check(len(ids) == len(set(ids)), f'every shape has its own id ({sorted(ids)})')
+
+    # The saved file opens again in Pinax with the group in it.
+    open_fixture_path(page, path)
+    page.locator('.px-canvas .px-slide').wait_for(timeout=20000)
+    page.wait_for_timeout(600)
+    check(page.locator('.px-canvas .px-group').count() == 1, 'Pinax reopens its own group')
+    errs = [e for e in page.errors if 'CSP' not in e]
+    check(not errs, f'no console errors while arranging {errs[:3]}')
+    ctx.close()
+    if shutil.which('soffice'):
+        r = subprocess.run(['soffice', '--headless', '--convert-to', 'pdf', '--outdir', OUT, path], capture_output=True, timeout=120)
+        check(os.path.exists(path[:-5] + '.pdf'), f'LibreOffice opens the arranged deck ({r.returncode})')
+
+
 with sync_playwright() as p:
     browser = p.chromium.launch(args=['--no-sandbox'])
     if wanted('excel-data'):
@@ -550,6 +665,8 @@ with sync_playwright() as p:
         excel_links(browser)
     if wanted('word-find'):
         word_find(browser)
+    if wanted('pinax-arrange'):
+        pinax_arrange(browser)
     browser.close()
 
 print()

@@ -148,9 +148,33 @@ def word_find_document():
     d.save(os.path.join(FIX, 'features_word.docx'))
 
 
+def pinax_arrange_deck():
+    """Shapes to align, rotate and group, a table that cannot be, and a group saved by PowerPoint."""
+    from pptx import Presentation
+    from pptx.util import Inches
+    from pptx.enum.shapes import MSO_SHAPE
+    prs = Presentation()
+    prs.slide_width, prs.slide_height = Inches(13.333), Inches(7.5)
+    s = prs.slides.add_slide(prs.slide_layouts[6])  # Blank
+    for name, x, y, w, h in [('Alpha', 1, 1, 1, 1), ('Beta', 3, 2, 2, 0.5), ('Gamma', 8, 4, 1, 1)]:
+        sh = s.shapes.add_shape(MSO_SHAPE.RECTANGLE, Inches(x), Inches(y), Inches(w), Inches(h))
+        sh.name = name
+        sh.text_frame.text = name
+    t = s.shapes.add_table(2, 2, Inches(1), Inches(5.5), Inches(3), Inches(1)).table
+    t.cell(0, 0).text = 'Cell'
+    g = s.shapes.add_group_shape()
+    g.name = 'Saved group'
+    for name, x in [('Delta', 10), ('Epsilon', 11.5)]:
+        sh = g.shapes.add_shape(MSO_SHAPE.OVAL, Inches(x), Inches(1), Inches(1), Inches(1))
+        sh.name = name
+        sh.text_frame.text = name
+    prs.save(os.path.join(FIX, 'features_arrange.pptx'))
+
+
 if __name__ == '__main__':
     filters_workbook()
     cf_dv_workbook()
     links_notes_workbook()
     word_find_document()
+    pinax_arrange_deck()
     print('feature fixtures written to', FIX)

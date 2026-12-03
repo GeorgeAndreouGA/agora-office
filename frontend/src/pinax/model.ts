@@ -176,6 +176,8 @@ export interface PictureEl extends ElementBase {
 export interface GroupEl extends ElementBase {
   type: 'group';
   children: SlideElement[];
+  /** Made in Pinax (Group): saved from its children, not from an original node. */
+  built?: true;
   /** The child coordinate space (chOff / chExt). */
   child: { x: number; y: number; w: number; h: number };
 }
