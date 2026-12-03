@@ -304,4 +304,40 @@ def docx_bad_side_part(it):
     return it
 rezip(os.path.join(out, 'sample.docx'), os.path.join(out, 'bad_side_part.docx'), docx_bad_side_part)
 
+# A damaged core part (styles): Papyros cannot set that aside, so it explains and goes back to the hub
+def docx_bad_core_part(it):
+    it = dict(it)
+    it['word/styles.xml'] = it['word/styles.xml'].replace(b'</w:styles>', b'<w:broken></w:styles>')
+    return it
+rezip(os.path.join(out, 'sample.docx'), os.path.join(out, 'bad_core_part.docx'), docx_bad_core_part)
+# A slide Pinax cannot read: shown as a notice, saved byte for byte, never dropped
+def bad_slide(it):
+    it = dict(it)
+    it['ppt/slides/slide2.xml'] = it['ppt/slides/slide2.xml'].replace(b'</p:sld>', b'<broken></p:sld>')
+    return it
+rezip(os.path.join(out, 'sample.pptx'), os.path.join(out, 'bad_slide.pptx'), bad_slide)
+# Sheet extensions ExcelJS drops: a sparkline (restored on save) and a slicer link (cannot be kept)
+X14 = 'http://schemas.microsoft.com/office/spreadsheetml/2009/9/main'
+def sheet_ext(ext):
+    def mutate(it):
+        it = dict(it)
+        it['xl/worksheets/sheet1.xml'] = it['xl/worksheets/sheet1.xml'].replace(b'</worksheet>', f'<extLst>{ext}</extLst></worksheet>'.encode())
+        return it
+    return mutate
+rezip(os.path.join(out, 'sample.xlsx'), os.path.join(out, 'sparkline.xlsx'), sheet_ext(
+    f'<ext uri="{{05C60535-1F16-4fd2-B633-F4F36F0B64E0}}" xmlns:x14="{X14}"><x14:sparklineGroups xmlns:xm="http://schemas.microsoft.com/office/excel/2006/main">'
+    '<x14:sparklineGroup displayEmptyCellsAs="gap"><x14:colorSeries rgb="FF376092"/><x14:sparklines><x14:sparkline><xm:f>Ledger!B2:B4</xm:f><xm:sqref>E2</xm:sqref></x14:sparkline></x14:sparklines></x14:sparklineGroup></x14:sparklineGroups></ext>'))
+rezip(os.path.join(out, 'sample.xlsx'), os.path.join(out, 'slicer_link.xlsx'), sheet_ext(
+    f'<ext uri="{{A8765BA9-456A-4dab-B4F3-ACF838C121DE}}" xmlns:x14="{X14}"><x14:slicerList><x14:slicer xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" r:id="rId9"/></x14:slicerList></ext>'))
+# Fonts nobody has: every editor substitutes and keeps the names
+from docx import Document as _D
+fd = _D()
+for f in ['Segoe Script', 'Noto Serif Display', 'Ελληνική Γραμματοσειρά']:
+    fd.add_paragraph().add_run(f'Text in {f}. Ελληνικά.').font.name = f
+fd.save(os.path.join(out, 'unknown_fonts.docx'))
+fw = Workbook(); fws = fw.active
+for i, f in enumerate(['Segoe Script', 'Noto Serif Display', 'Ελληνική Γραμματοσειρά'], 1):
+    fws.cell(i, 1, f'Text in {f}').font = Font(name=f, size=12)
+fw.save(os.path.join(out, 'unknown_fonts.xlsx'))
+
 print(sorted(os.listdir(out)))

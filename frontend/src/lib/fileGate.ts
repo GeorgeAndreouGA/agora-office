@@ -14,6 +14,7 @@
  * Nothing here executes file content. The file never leaves the browser.
  */
 import { unzipSync, strFromU8 } from 'fflate';
+import { sheetExtensionLoss } from '../abakion/extensions';
 import {
   COMPRESSION_RATIO_FLOOR_BYTES,
   KIND_INFO,
@@ -255,6 +256,15 @@ export async function gateFile(file: File, expected?: DocKind): Promise<GatedFil
     extKind === 'xlsx'
       ? [...new Set(XLSX_LOSSY.filter(([re]) => names.some((n) => re.test(n))).map(([, label]) => label))]
       : [];
+  if (extKind === 'xlsx' && !lossyParts.length) {
+    // Sheet extensions that link to other parts (slicers, timelines) cannot be kept either.
+    try {
+      const sheets = unzipSync(bytes, { filter: (f) => /^xl\/worksheets\/[^/]+\.xml$/i.test(f.name) });
+      if (sheetExtensionLoss(sheets)) lossyParts.push('sheet features linked to other parts (slicers or timelines)');
+    } catch {
+      /* the package was already inspected; a read problem here is reported by the editor */
+    }
+  }
   return { kind: extKind, name, bytes, lossyParts };
 }
 

@@ -471,7 +471,7 @@ with sync_playwright() as p:
 
     ctx, page = new_page(disable_fsa=True)
     page.goto(BASE, wait_until='networkidle')
-    drop(page, 'bad_side_part.docx')
+    drop(page, 'bad_core_part.docx')
     dialog = page.locator('.docx-dialog').first
     dialog.wait_for(timeout=20000)
     check('open.xml-malformed' in dialog.inner_text(), 'Papyros explains a file it cannot open')
@@ -481,6 +481,69 @@ with sync_playwright() as p:
     page.get_by_role('button', name='Back to the Greek Office', exact=True).click()
     page.get_by_role('heading', name='Enter the Greek Office').wait_for(timeout=5000)
     check(page.locator('.toast--error', has_text='was not opened').count() == 1, 'closing it returns to the hub with the reason')
+    ctx.close()
+
+    # ---------- damaged or unknown content opens, and is kept ----------
+    def open_and_save(name, ready, out_name):
+        ctx, page = new_page(disable_fsa=True)
+        page.goto(BASE, wait_until='networkidle')
+        drop(page, name)
+        page.locator(ready).first.wait_for(timeout=20000)
+        page.wait_for_timeout(2500)
+        notice = ' '.join(page.locator('.editor-notice').all_inner_texts())
+        try:
+            with page.expect_download(timeout=30000) as dl:
+                page.get_by_role('button', name='Save', exact=True).click()
+            path = os.path.join(OUT, out_name)
+            dl.value.save_as(path)
+        except Exception:
+            path = None
+        alerts = page.locator('.editor-alert').all_inner_texts()
+        return ctx, page, notice, path, alerts
+
+    ctx, page, notice, path, alerts = open_and_save('bad_side_part.docx', '.hdr__app:has-text("Papyros")', 'saved-bad_side_part.docx')
+    check('customXml/item99.xml' in notice, f'Papyros opens a file with a damaged side part and says so ({notice[:80]!r})')
+    if path:
+        z, o = zipfile.ZipFile(path), zipfile.ZipFile(os.path.join(FIX, 'bad_side_part.docx'))
+        check(z.read('customXml/item99.xml') == o.read('customXml/item99.xml') and 'item99.xml' in z.read('word/_rels/document.xml.rels').decode(),
+              'the damaged side part is put back unchanged on save')
+    else:
+        check(False, f'Papyros saves a file with a damaged side part ({alerts})')
+    ctx.close()
+
+    ctx, page, notice, path, alerts = open_and_save('bad_slide.pptx', '.px-canvas .px-slide', 'saved-bad_slide.pptx')
+    check(page.locator('.px-thumb').count() == 5 and page.locator('.px-opaque-slide').count() >= 1, 'Pinax lists an unreadable slide with a notice instead of dropping it')
+    if path:
+        z, o = zipfile.ZipFile(path), zipfile.ZipFile(os.path.join(FIX, 'bad_slide.pptx'))
+        check(z.read('ppt/slides/slide2.xml') == o.read('ppt/slides/slide2.xml') and z.read('ppt/presentation.xml').count(b'<p:sldId ') == 5,
+              'the unreadable slide is saved byte for byte, in its place')
+    else:
+        check(False, f'Pinax saves a deck with an unreadable slide ({alerts})')
+    ctx.close()
+
+    ctx, page, notice, path, alerts = open_and_save('sparkline.xlsx', '.abakion__grid canvas', 'saved-sparkline.xlsx')
+    check(bool(path) and b'sparkline' in zipfile.ZipFile(path).read('xl/worksheets/sheet1.xml') and not notice,
+          f'Abakion keeps a sparkline on save, with no lossy warning ({notice[:60]!r})')
+    ctx.close()
+    ctx, page, notice, path, alerts = open_and_save('slicer_link.xlsx', '.abakion__grid canvas', 'saved-slicer_link.xlsx')
+    check('slicers or timelines' in notice, 'Abakion warns before losing a slicer link and saves to a new file')
+    ctx.close()
+
+    ctx, page = new_page(disable_fsa=True)
+    page.goto(BASE, wait_until='networkidle')
+    drop(page, 'unknown_fonts.xlsx')
+    page.locator('.abakion__grid canvas').first.wait_for(timeout=20000)
+    page.wait_for_timeout(2000)
+    check(page.evaluate("document.fonts.check('12pt \"Segoe Script\"') && document.fonts.check('12pt Calibri')"),
+          'Abakion draws unknown fonts and Calibri with bundled faces')
+    with page.expect_download(timeout=30000) as dl:
+        page.get_by_role('button', name='Save', exact=True).click()
+    fpath = os.path.join(OUT, 'saved-unknown_fonts.xlsx'); dl.value.save_as(fpath)
+    check('Segoe Script' in zipfile.ZipFile(fpath).read('xl/styles.xml').decode(), 'the workbook keeps its font names')
+    ctx.close()
+
+    ctx, page, notice, path, alerts = open_and_save('unknown_fonts.docx', '.hdr__app:has-text("Papyros")', 'saved-unknown_fonts.docx')
+    check(bool(path) and 'Segoe Script' in zipfile.ZipFile(path).read('word/document.xml').decode(), 'Papyros keeps unknown font names on save')
     ctx.close()
 
     # ---------- new blank documents ----------

@@ -7,64 +7,10 @@
  * lets the PDF exporter embed exactly the bytes the screen drew with.
  */
 import { packagedFonts } from '@docx-editor.dev/fonts';
+import { fontTarget, type FontTarget } from '../lib/fonts';
 
-/** The Word/Office families the bundled faces stand in for. */
-type Target = 'Calibri' | 'Cambria' | 'Arial' | 'Times New Roman' | 'Courier New' | 'Century Gothic';
-
-const ALIASES: Record<string, Target> = {
-  calibri: 'Calibri',
-  'calibri light': 'Calibri',
-  carlito: 'Calibri',
-  aptos: 'Calibri',
-  'aptos display': 'Calibri',
-  'aptos narrow': 'Calibri',
-  'segoe ui': 'Calibri',
-  'segoe ui light': 'Calibri',
-  'segoe ui semibold': 'Calibri',
-  candara: 'Calibri',
-  corbel: 'Calibri',
-  cambria: 'Cambria',
-  caladea: 'Cambria',
-  constantia: 'Cambria',
-  arial: 'Arial',
-  'arial black': 'Arial',
-  'arial narrow': 'Arial',
-  helvetica: 'Arial',
-  'helvetica neue': 'Arial',
-  'liberation sans': 'Arial',
-  tahoma: 'Arial',
-  verdana: 'Arial',
-  'trebuchet ms': 'Arial',
-  'gill sans mt': 'Arial',
-  'franklin gothic book': 'Arial',
-  'franklin gothic medium': 'Arial',
-  'lucida sans': 'Arial',
-  'times new roman': 'Times New Roman',
-  times: 'Times New Roman',
-  'liberation serif': 'Times New Roman',
-  georgia: 'Times New Roman',
-  garamond: 'Times New Roman',
-  'book antiqua': 'Times New Roman',
-  'palatino linotype': 'Times New Roman',
-  'bookman old style': 'Times New Roman',
-  'courier new': 'Courier New',
-  courier: 'Courier New',
-  'liberation mono': 'Courier New',
-  consolas: 'Courier New',
-  'lucida console': 'Courier New',
-  'century gothic': 'Century Gothic',
-  'tex gyre adventor': 'Century Gothic',
-  futura: 'Century Gothic',
-};
-
-function targetOf(family: string): Target {
-  const f = family.trim().toLowerCase();
-  if (ALIASES[f]) return ALIASES[f];
-  if (/mono|code|courier/.test(f)) return 'Courier New';
-  if (/serif/.test(f) && !/sans/.test(f)) return 'Times New Roman';
-  if (/roman|garamond|baskerville|didot|bodoni|minion|caslon/.test(f)) return 'Times New Roman';
-  return 'Calibri';
-}
+type Target = FontTarget;
+const targetOf = fontTarget;
 
 export interface FaceBytes {
   bytes: Uint8Array;

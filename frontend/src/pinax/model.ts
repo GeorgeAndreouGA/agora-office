@@ -234,6 +234,11 @@ export interface Slide {
   /** Draw the layout and master's decorations (logos, rules...). */
   showMasterShapes: boolean;
   changed?: true;
+  /**
+   * The slide's XML could not be read. Pinax shows a notice in its place, does not edit it, and
+   * saves the original part byte for byte, so an unreadable slide is never silently lost.
+   */
+  opaque?: true;
 }
 
 export interface Layout {

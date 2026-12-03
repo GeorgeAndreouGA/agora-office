@@ -47,7 +47,8 @@ export function writeDeck(deck: Deck, state: DeckState, media: MediaStore): Uint
     const target = reuse ?? w.freshName('ppt/slides', 'slide', 'xml');
     used.add(target);
     if (!reuse) w.parts.set(target, new Uint8Array()); // reserve the name
-    writeSlide(deck, w, slide, target);
+    if (slide.opaque && slide.part) copyOpaqueSlide(deck, w, slide.part, target);
+    else writeSlide(deck, w, slide, target);
     if (!reuse) w.overrides.set(target, CT.slide);
     entries.push({ part: target, id: (reuse && idByPart.get(reuse)) || String(nextSlideId++) });
   }
@@ -134,6 +135,16 @@ function wasAlreadyBroken(original: Pkg, target: string): boolean {
 }
 
 // ---------------------------------------------------------------- slides
+
+/**
+ * An unreadable slide is saved byte for byte with its own relationships. A second copy of it (a
+ * duplicate) gets the same bytes under a new name, without the notes link, which belongs to the first.
+ */
+function copyOpaqueSlide(deck: Deck, w: PkgWriter, src: string, target: string) {
+  if (target === src) return; // already in the package, untouched
+  w.parts.set(target, deck.pkg.bytes(src) ?? new Uint8Array());
+  w.setRels(target, deck.pkg.rels(src).filter((r) => r.type !== REL.notesSlide).map((r) => ({ ...r })));
+}
 
 function writeSlide(deck: Deck, w: PkgWriter, slide: Slide, target: string) {
   const pkg = deck.pkg;

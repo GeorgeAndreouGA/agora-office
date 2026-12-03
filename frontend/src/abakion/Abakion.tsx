@@ -23,6 +23,8 @@ import { downloadBytes } from '../lib/fileAccess';
 import { useDocSession } from '../lib/session';
 import { useToast } from '../lib/toast';
 import type { EditorProps } from '../lib/types';
+import { captureSheetExtensions, restoreSheetExtensions } from './extensions';
+import { registerSheetFonts } from './fonts';
 import { blankWorkbook, readXlsx, sheetToCsv, univerToXlsx, workbookToUniver } from './xlsx';
 
 // Olive primary scale for the Univer chrome, matching the Greek Office palette.
@@ -88,6 +90,10 @@ export default function Abakion({ doc, onExit }: EditorProps) {
   const apiRef = useRef<FUniver | null>(null);
   const baseRef = useRef<ExcelJS.Workbook | null>(null);
   const idMapRef = useRef(new Map<string, number>());
+  // Sheet extensions ExcelJS would drop (sparklines...), by original sheet name, and the ExcelJS
+  // worksheet each of those sheets became, so they go back into the right sheet after a rename.
+  const extensionsRef = useRef<ReturnType<typeof captureSheetExtensions>>(new Map());
+  const extSheetIdsRef = useRef(new Map<string, number>());
   const [phase, setPhase] = useState<'loading' | 'ready' | 'error'>('loading');
   const [failure, setFailure] = useState('');
   const [confirmLeave, setConfirmLeave] = useState(false);
@@ -107,7 +113,13 @@ export default function Abakion({ doc, onExit }: EditorProps) {
     }
     const { bytes, workbook } = result;
     baseRef.current = workbook;
-    return bytes;
+    if (!extensionsRef.current.size) return bytes;
+    const names = new Map<string, string>();
+    for (const [orig, id] of extSheetIdsRef.current) {
+      const ws = workbook.getWorksheet(id);
+      if (ws) names.set(orig, ws.name);
+    }
+    return restoreSheetExtensions(bytes, extensionsRef.current, names);
   }, []);
 
   const session = useDocSession({
@@ -124,6 +136,7 @@ export default function Abakion({ doc, onExit }: EditorProps) {
     let disposed = false;
     let univer: Univer | null = null;
     let worker: Worker | null = null;
+    let unregisterFonts: (() => void) | null = null;
 
     (async () => {
       let data;
@@ -132,6 +145,11 @@ export default function Abakion({ doc, onExit }: EditorProps) {
         const { workbook: wb, droppedDrawings } = await readXlsx(doc.bytes);
         if (disposed) return;
         baseRef.current = wb;
+        extensionsRef.current = captureSheetExtensions(doc.bytes);
+        for (const name of extensionsRef.current.keys()) {
+          const ws = wb.getWorksheet(name);
+          if (ws) extSheetIdsRef.current.set(name, ws.id);
+        }
         if (droppedDrawings) {
           setNotice((n) =>
             n
@@ -145,7 +163,16 @@ export default function Abakion({ doc, onExit }: EditorProps) {
       } else {
         data = blankWorkbook(workbookName, LocaleType.EN_US);
       }
-      if (disposed || !containerRef.current) return;
+      if (disposed) return;
+      // Metric-compatible faces under the workbook's own font names, before the grid first draws.
+      const families = Object.values(data.styles ?? {}).map((st) => (st && typeof st === 'object' ? st.ff : undefined));
+      const unregister = await registerSheetFonts(families.filter((f): f is string => typeof f === 'string'));
+      if (disposed) {
+        unregister();
+        return;
+      }
+      unregisterFonts = unregister;
+      if (!containerRef.current) return;
 
       worker = new Worker(new URL('./univer.worker.ts', import.meta.url), { type: 'module', name: 'abakion-formula' });
       const created = createUniver({
@@ -185,6 +212,7 @@ export default function Abakion({ doc, onExit }: EditorProps) {
       apiRef.current = null;
       univer?.dispose();
       worker?.terminate();
+      unregisterFonts?.();
     };
   }, [doc.bytes, doc.name]);
 
