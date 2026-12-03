@@ -281,4 +281,27 @@ open(os.path.join(out, 'macro.pptm'), 'wb').write(open(os.path.join(out, 'sample
 open(os.path.join(out, 'mismatch_pptx.docx'), 'wb').write(open(os.path.join(out, 'sample.pptx'), 'rb').read())
 open(os.path.join(out, 'legacy.ppt'), 'wb').write(bytes.fromhex('D0CF11E0A1B11AE1') + b'\0' * 504)
 
+# Files whose own odd content must never block a save (Pinax passes it through untouched).
+def add_rel(rels_part, rel):
+    def mutate(it):
+        it = dict(it)
+        it[rels_part] = it[rels_part].decode().replace('</Relationships>', rel + '</Relationships>').encode()
+        return it
+    return mutate
+# a link to a part that is not in the package
+rezip(os.path.join(out, 'sample.pptx'), os.path.join(out, 'dangling_rel.pptx'),
+      add_rel('ppt/_rels/presentation.xml.rels', f'<Relationship Id="rId990" Type="{REL}customXml" Target="../customXml/item99.xml"/>'))
+# a damaged side part Pinax never reads
+def bad_side_part(it):
+    it = add_rel('ppt/_rels/presentation.xml.rels', '<Relationship Id="rId991" Type="urn:example:custom" Target="custom/data.xml"/>')(it)
+    it['ppt/custom/data.xml'] = b'<?xml version="1.0"?><root><unclosed></root>'
+    return it
+rezip(os.path.join(out, 'sample.pptx'), os.path.join(out, 'bad_side_part.pptx'), bad_side_part)
+# a Word file the editor refuses to open (a damaged custom XML part): Papyros must go back to the hub
+def docx_bad_side_part(it):
+    it = add_rel('word/_rels/document.xml.rels', f'<Relationship Id="rId991" Type="{REL}customXml" Target="../customXml/item99.xml"/>')(it)
+    it['customXml/item99.xml'] = b'<?xml version="1.0"?><root><unclosed></root>'
+    return it
+rezip(os.path.join(out, 'sample.docx'), os.path.join(out, 'bad_side_part.docx'), docx_bad_side_part)
+
 print(sorted(os.listdir(out)))

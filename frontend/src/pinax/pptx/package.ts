@@ -156,6 +156,12 @@ export class PkgWriter {
   readonly parts: Map<string, Uint8Array>;
   readonly defaults: Map<string, string>;
   readonly overrides: Map<string, string>;
+  /**
+   * Parts this writer produced (serialised XML, relationship files, content types). Only these
+   * are re-checked before saving: every other part is the original file's bytes, passed through
+   * untouched, and something odd in one of those must never stop a save.
+   */
+  readonly written = new Set<string>();
   /** Relationships per source part, editable. */
   private readonly rels = new Map<string, { id: string; type: string; target: string; external: boolean }[]>();
 
@@ -193,6 +199,7 @@ export class PkgWriter {
   }
 
   setXml(name: string, doc: Document | string) {
+    this.written.add(name);
     this.parts.set(name, strToU8(typeof doc === 'string' ? doc : serialize(doc)));
   }
 
@@ -218,6 +225,7 @@ export class PkgWriter {
             )}"${r.external ? ' TargetMode="External"' : ''}/>`,
         )
         .join('');
+      this.written.add(relsPathOf(name));
       this.parts.set(
         relsPathOf(name),
         strToU8(`<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<Relationships xmlns="${NS.rel}">${body}</Relationships>`),
@@ -267,6 +275,7 @@ export class PkgWriter {
       [...this.defaults].map(([e, t]) => `<Default Extension="${xmlAttr(e)}" ContentType="${xmlAttr(t)}"/>`).join('') +
       [...this.overrides].map(([p, t]) => `<Override PartName="/${xmlAttr(p)}" ContentType="${xmlAttr(t)}"/>`).join('') +
       '</Types>';
+    this.written.add('[Content_Types].xml');
     this.parts.set('[Content_Types].xml', strToU8(ct));
 
     const files: Zippable = {};

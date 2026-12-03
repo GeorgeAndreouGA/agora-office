@@ -11,7 +11,7 @@ import { strFromU8, unzipSync } from 'fflate';
 import { GateError, inspectPackage, isSafeProlog } from '../../lib/fileGate';
 import type { MediaStore } from '../media';
 import type { Deck, DeckState, Paragraph, RunProps, Slide, SlideElement, TableEl, TextBody, Xfrm } from '../model';
-import { CT, PkgWriter, REL, resolveTarget } from './package';
+import { CT, PkgWriter, REL, resolveTarget, type Pkg } from './package';
 import { readRunProps } from './read';
 import type { Color, Fill, Line } from './theme';
 import { NS, attr, insertOrdered, is, kid, kids, make, parseXml, path, removeKids, setAttr } from './xml';
@@ -65,7 +65,7 @@ export function writeDeck(deck: Deck, state: DeckState, media: MediaStore): Uint
   w.setXml(deck.presPart, pres);
 
   const bytes = w.finish();
-  verify(bytes);
+  verify(bytes, w.written, pkg);
   return bytes;
 }
 
@@ -76,8 +76,15 @@ function insertSlideList(pres: Document): Element {
   return el;
 }
 
-/** The saved file must be a package the gate itself would accept, with every part parseable. */
-function verify(bytes: Uint8Array) {
+/**
+ * The saved file must be a package the gate itself would accept, and every part Pinax wrote must
+ * parse and link only to parts that exist.
+ *
+ * Parts Pinax did not write are the original file's bytes and are not judged here: a damaged
+ * side part or a link that was already broken in the file the person opened is passed through
+ * as it was (PowerPoint copes with both), instead of making the deck impossible to save.
+ */
+export function verify(bytes: Uint8Array, written: ReadonlySet<string>, original: Pkg) {
   try {
     inspectPackage(bytes, 'pptx');
   } catch (err) {
@@ -85,7 +92,7 @@ function verify(bytes: Uint8Array) {
   }
   const files = unzipSync(bytes);
   for (const [name, data] of Object.entries(files)) {
-    if (!/\.(xml|rels)$/i.test(name)) continue;
+    if (!written.has(name) || !/\.(xml|rels)$/i.test(name)) continue;
     if (!isSafeProlog(data)) throw new SaveError(`Pinax built an invalid part (${name}), so nothing was saved.`);
     let doc: Document;
     try {
@@ -94,15 +101,36 @@ function verify(bytes: Uint8Array) {
       throw new SaveError(`Pinax built an invalid part (${name}), so nothing was saved.`);
     }
     if (name.endsWith('.rels')) {
-      const owner = name.replace(/_rels\/([^/]+)\.rels$/, '$1');
+      const owner = name === '_rels/.rels' ? '' : name.replace(/_rels\/([^/]+)\.rels$/, '$1');
       for (const r of kids(doc.documentElement)) {
         if ((attr(r, 'TargetMode') ?? '').toLowerCase() === 'external') continue;
         const t = attr(r, 'Target') ?? '';
-        const resolved = name === '_rels/.rels' ? t.replace(/^\//, '') : resolveTarget(owner, t);
-        if (!(resolved in files)) throw new SaveError(`Pinax built a broken link (${name} -> ${t}), so nothing was saved.`);
+        const resolved = owner ? resolveTarget(owner, t) : t.replace(/^\//, '');
+        if (resolved in files) continue;
+        if (wasAlreadyBroken(original, resolved)) continue;
+        throw new SaveError(`Pinax built a broken link (${name} -> ${t}), so nothing was saved.`);
       }
     }
   }
+}
+
+/**
+ * True when the opened file already linked to this target and the target was missing there too.
+ * Any part's links count, not just the owner's: a duplicated slide carries its source's links.
+ */
+function wasAlreadyBroken(original: Pkg, target: string): boolean {
+  if (original.has(target)) return false;
+  for (const name of original.parts.keys()) {
+    if (name === '_rels/.rels') {
+      if (original.rels('').some((r) => !r.external && r.target === target)) return true;
+      continue;
+    }
+    const m = /^(?:(.*)\/)?_rels\/([^/]+)\.rels$/.exec(name);
+    if (!m) continue;
+    const owner = `${m[1] ? m[1] + '/' : ''}${m[2]}`;
+    if (original.rels(owner).some((r) => !r.external && r.target === target)) return true;
+  }
+  return false;
 }
 
 // ---------------------------------------------------------------- slides

@@ -98,7 +98,14 @@ export default function Abakion({ doc, onExit }: EditorProps) {
     if (!api) throw new Error('The workbook is not ready yet.');
     const fwb = api.getActiveWorkbook() as (ReturnType<FUniver['getActiveWorkbook']> & { endEditingAsync?: (save?: boolean) => Promise<boolean> });
     await fwb?.endEditingAsync?.(true);
-    const { bytes, workbook } = await univerToXlsx(api, baseRef.current, idMapRef.current);
+    let result;
+    try {
+      result = await univerToXlsx(api, baseRef.current, idMapRef.current);
+    } catch (err) {
+      const detail = err instanceof Error ? err.message : String(err);
+      throw new Error(`Abakion could not write this workbook (${detail}). Your changes are still open here.`);
+    }
+    const { bytes, workbook } = result;
     baseRef.current = workbook;
     return bytes;
   }, []);
