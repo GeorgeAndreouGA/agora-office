@@ -6,7 +6,7 @@ Run with the app served at BASE (same as tests/e2e.py), after tests/make_feature
   python3 tests/features_e2e.py http://127.0.0.1:8090/something/ [section ...]
 
 Sections: excel-data (sort, filter, find & replace), excel-rules (conditional formatting and
-data validation), excel-links (hyperlinks and notes). With no section names, all run.
+data validation), excel-links (hyperlinks and notes), word-find (Find & Replace and Word Count in Papyros). With no section names, all run.
 Each saved file is re-read with openpyxl / python-docx / python-pptx, so what is checked is what
 Office will open, not just what the editor shows.
 """
@@ -416,6 +416,130 @@ def excel_links(browser):
     ctx.close()
 
 
+def word_find(browser):
+    """Papyros Find and Replace (Ctrl+H) and Word Count (Ctrl+Shift+G), with their edge cases."""
+    from docx import Document
+    print('--- Word: Find & Replace, Word Count ---')
+    ctx, page = new_page(browser)
+    open_fixture(page, 'features_word.docx')
+    page.locator('.hdr__app', has_text='Papyros').wait_for(timeout=20000)
+    page.wait_for_timeout(3000)
+    page.locator('text=heart of Athens').first.click()
+    page.wait_for_timeout(300)
+
+    # Word Count first, on the untouched file: 28 words in 5 non-empty paragraphs (table cells count).
+    page.keyboard.press('Control+Shift+G')
+    wc = page.locator('dialog.confirm[open]', has_text='Word Count')
+    wc.wait_for(timeout=10000)
+    rows = dict(zip(wc.locator('dt').all_inner_texts(), wc.locator('dd').all_inner_texts()))
+    check(rows.get('Words') == '28', f"Word Count counts the words, table cells included ({rows})")
+    check(rows.get('Paragraphs') == '5' and rows.get('Pages') == '1', f'Word Count leaves out the empty paragraph and shows one page ({rows})')
+    check(rows.get('Characters (no spaces)') == '136' and rows.get('Characters (with spaces)') == '159', f'Word Count counts characters with and without spaces ({rows})')
+    page.keyboard.press('Escape')
+    page.wait_for_timeout(300)
+    check(page.locator('dialog.confirm[open]').count() == 0, 'Escape closes Word Count')
+    page.get_by_role('button', name='Word count').click()
+    wc.wait_for(timeout=10000)
+    check(True, 'the header button opens Word Count too')
+    wc.get_by_role('button', name='Close').click()
+
+    panel = page.locator('.find-replace')
+    status = page.locator('.find-replace__status')
+    find = panel.get_by_label('Find what')
+    repl = panel.get_by_label('Replace with')
+    page.locator('text=heart of Athens').first.click()
+    page.keyboard.press('Control+h')
+    panel.wait_for(timeout=5000)
+    check(find.evaluate('e => e === document.activeElement'), 'Ctrl+H opens Find and Replace with the cursor in Find what')
+
+    def count(q, case=False, whole=False):
+        panel.get_by_label('Match case').set_checked(case)
+        panel.get_by_label('Find whole words only').set_checked(whole)
+        find.fill(q)
+        page.wait_for_timeout(250)
+        return status.inner_text().strip()
+
+    check(count('agora') == '5 matches', f"finds every case of the word, inside longer words and in tables ({status.inner_text()!r})")
+    check(count('agora', case=True) == '3 matches', f'Match case narrows it ({status.inner_text()!r})')
+    check(count('agora', whole=True) == '4 matches', f'Find whole words only skips agoraphobia ({status.inner_text()!r})')
+    check(count('agora', case=True, whole=True) == '2 matches', f'both options together ({status.inner_text()!r})')
+    check(count('zzzz') == 'No matches', f'a missing word says No matches ({status.inner_text()!r})')
+    check(count('5$ (five') == '1 match', f'search text is literal, not a pattern ({status.inner_text()!r})')
+    check(count('[brackets]') == '1 match', f'brackets are literal too ({status.inner_text()!r})')
+    find.fill('')
+    page.wait_for_timeout(200)
+    check(panel.get_by_role('button', name='Replace all').is_disabled(), 'with nothing to find, the buttons are off')
+
+    count('agora', whole=True)
+    panel.get_by_role('button', name='Find next').click()
+    page.wait_for_timeout(200)
+    check(status.inner_text().strip() == '1 of 4 matches', f'Find next goes to the first match ({status.inner_text()!r})')
+    panel.get_by_role('button', name='Previous').click()
+    panel.get_by_role('button', name='Previous').click()
+    page.wait_for_timeout(200)
+    check(status.inner_text().strip() == '3 of 4 matches', f'Previous wraps around from the first match ({status.inner_text()!r})')
+    find.press('Enter')
+    page.wait_for_timeout(200)
+    check(status.inner_text().strip() == '4 of 4 matches', f'Enter in Find what goes to the next match ({status.inner_text()!r})')
+    find.press('Shift+Enter')
+    page.wait_for_timeout(200)
+    check(status.inner_text().strip() == '3 of 4 matches', f'Shift+Enter goes back ({status.inner_text()!r})')
+
+    # A replacement that contains what is searched for must not loop, and Undo takes it back in one step.
+    repl.fill('agora agora')
+    panel.get_by_role('button', name='Replace all').click()
+    page.wait_for_timeout(500)
+    check(status.inner_text().strip() == 'Replaced 4 matches.', f'Replace all reports how many it replaced ({status.inner_text()!r})')
+    find.fill('agor')
+    find.fill('agora')
+    page.wait_for_timeout(300)
+    check(status.inner_text().strip() == '8 matches', f'a replacement containing the search text is replaced once ({status.inner_text()!r})')
+    check(page.locator('.hdr__pill--dirty').count() == 1, 'Replace all marks the document unsaved')
+    page.keyboard.press('Escape')
+    page.wait_for_timeout(200)
+    check(panel.count() == 0, 'Escape closes Find and Replace')
+    page.keyboard.press('Control+z')
+    page.wait_for_timeout(500)
+    page.get_by_role('button', name='Find & Replace').click()
+    panel.wait_for(timeout=5000)
+    page.wait_for_timeout(300)
+    check(status.inner_text().strip() == '4 matches', f'one Ctrl+Z undoes the whole Replace all ({status.inner_text()!r})')
+
+    # Replace one at a time: the first press selects, the next replaces and moves on.
+    count('Stoa', case=True)
+    repl.fill('Portico')
+    panel.get_by_role('button', name='Replace', exact=True).click()
+    page.wait_for_timeout(200)
+    check(status.inner_text().strip() == '1 of 1 match', f'Replace first selects the match ({status.inner_text()!r})')
+    panel.get_by_role('button', name='Replace', exact=True).click()
+    page.wait_for_timeout(300)
+    check(status.inner_text().strip() == 'All done.', f'Replace then replaces it and says when none are left ({status.inner_text()!r})')
+
+    # Replace with nothing deletes; then the rest of the word everywhere, not just whole words.
+    count(' and [brackets]')
+    repl.fill('')
+    panel.get_by_role('button', name='Replace all').click()
+    page.wait_for_timeout(300)
+    count('agora')
+    repl.fill('Polis')
+    panel.get_by_role('button', name='Replace all').click()
+    page.wait_for_timeout(400)
+    check(status.inner_text().strip() == 'Replaced 5 matches.', f'Replace all with no options replaces all five ({status.inner_text()!r})')
+    panel.get_by_label('Close Find and Replace').click()
+
+    path = save(page, 'word-find.docx')
+    d = Document(path)
+    text = '\n'.join(p.text for p in d.paragraphs)
+    cells = [c.text for c in d.tables[0].rows[0].cells] if d.tables else []
+    check('agora' not in text.lower() and text.count('Polis') == 4 and 'Polisphobia' in text, f'the saved file has every replacement ({text[:160]!r})')
+    check(cells == ['Polis', 'Portico'], f'replacements inside a table are saved ({cells})')
+    check('[brackets]' not in text and 'Price: 5$ (five dollars).' in text, f'replacing with nothing deletes the text ({text[-60:]!r})')
+
+    errs = [e for e in page.errors if 'CSP' not in e]
+    check(not errs, f'no console errors in Find and Replace {errs[:3]}')
+    ctx.close()
+
+
 with sync_playwright() as p:
     browser = p.chromium.launch(args=['--no-sandbox'])
     if wanted('excel-data'):
@@ -424,6 +548,8 @@ with sync_playwright() as p:
         excel_rules(browser)
     if wanted('excel-links'):
         excel_links(browser)
+    if wanted('word-find'):
+        word_find(browser)
     browser.close()
 
 print()

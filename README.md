@@ -5,7 +5,7 @@ Ancient Greek look.
 
 | | |
 |---|---|
-| **Papyros** (Πάπυρος) | Word editor: styles, tables, images, headers/footers, page setup, one-click **Download PDF**, Print |
+| **Papyros** (Πάπυρος) | Word editor: styles, tables, images, headers/footers, page setup, **Find & Replace**, **Word count**, one-click **Download PDF**, Print |
 | **Abakion** (Ἀβάκιον) | Excel editor: formulas (worker-thread engine), multiple sheets, formatting, merges, frozen panes, sort, filters (kept in the file with their criteria), Find & Replace (Ctrl+F / Ctrl+H), conditional formatting (highlight rules, colour scales, data bars, icon sets) and data validation (drop-down lists, number/date/length limits, custom formulas), CSV export (displayed values; text that looks like a formula is prefixed with `'` so spreadsheets do not run it) |
 | **Pinax** (Πίναξ) | PowerPoint editor: opens and saves real `.pptx`; text, shapes, pictures, table text, slide sorter, speaker notes, full-screen slideshow, **Download PDF** |
 | **Hub** | Pick an editor, open a file, or drop one anywhere on the page |
@@ -164,7 +164,8 @@ loads, but nothing is written to it (the tests check this).
 - Chrome asks once per file for write permission. The header then shows **Turn on autosave for this file**;
   your first **Save** also grants it.
 - New documents show **Choose where to autosave** until saved once.
-- `Ctrl+S` saves, `Ctrl+Shift+S` saves as, and `Ctrl+P` prints in Papyros.
+- `Ctrl+S` saves, `Ctrl+Shift+S` saves as, and `Ctrl+P` prints in Papyros. In Papyros, `Ctrl+H` opens Find and Replace
+  (Match case, Find whole words only, Replace all in one Undo step) and `Ctrl+Shift+G` shows the word count.
 - **Download PDF** (Papyros, Pinax) asks where to save first (Chrome/Edge) or downloads (Firefox/Safari), then
   builds the PDF in the tab.
 
@@ -279,7 +280,7 @@ python3 tests/pdf_check.py    https://your-domain/something/
 python3 tests/print_check.py  https://your-domain/something/
 python3 tests/autosave_check.py https://your-domain/something/
 python3 tests/make_feature_fixtures.py   # files for the feature checks below
-python3 tests/features_e2e.py https://your-domain/something/   # Office features: sort, filter, find & replace, conditional formatting, validation...
+python3 tests/features_e2e.py https://your-domain/something/   # Office features: sort, filter, find & replace, conditional formatting, validation, links, notes, Word Find & Replace and word count
 ```
 
 The suites check the hub, the gate refusing 15 kinds of hostile file, Word, Excel and PowerPoint

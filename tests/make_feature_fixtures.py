@@ -134,9 +134,23 @@ def links_notes_workbook():
     wb.save(os.path.join(FIX, 'features_links_notes.xlsx'))
 
 
+def word_find_document():
+    """Text for Find & Replace and Word Count: case variants, a word inside a longer word, a table."""
+    from docx import Document
+    d = Document()
+    d.add_paragraph('The Agora was the heart of Athens. The agora held markets.')
+    d.add_paragraph('AGORA in capitals, and agoraphobia is a longer word.')
+    d.add_paragraph('')
+    t = d.add_table(rows=1, cols=2)
+    t.cell(0, 0).text = 'agora'
+    t.cell(0, 1).text = 'Stoa'
+    d.add_paragraph('Price: 5$ (five dollars) and [brackets].')
+    d.save(os.path.join(FIX, 'features_word.docx'))
+
 
 if __name__ == '__main__':
     filters_workbook()
     cf_dv_workbook()
     links_notes_workbook()
+    word_find_document()
     print('feature fixtures written to', FIX)
