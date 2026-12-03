@@ -155,6 +155,25 @@ function withoutDrawings(bytes: Uint8Array): Uint8Array {
   return zipSync(parts, { level: 6 });
 }
 
+/**
+ * Leave out each sheet's own <extLst> (sparklines, newer conditional formats...) for reading only.
+ * Those extensions are captured from the original bytes and written back on save
+ * (see extensions.ts), so nothing is lost by reading without them.
+ */
+function withoutSheetExtensions(bytes: Uint8Array): Uint8Array | null {
+  const parts = unzipSync(bytes);
+  let changed = false;
+  for (const name of Object.keys(parts)) {
+    if (!/^xl\/worksheets\/[^/]+\.xml$/i.test(name)) continue;
+    const xml = strFromU8(parts[name]);
+    const start = xml.lastIndexOf('<extLst');
+    if (start < 0 || !/<\/extLst>\s*<\/worksheet>\s*$/.test(xml.slice(start))) continue;
+    parts[name] = strToU8(xml.slice(0, start) + xml.slice(start).replace(/^[\s\S]*<\/extLst>/, ''));
+    changed = true;
+  }
+  return changed ? zipSync(parts, { level: 6 }) : null;
+}
+
 export interface ReadResult {
   workbook: ExcelJS.Workbook;
   /** True when the drawing layer (charts, pictures, shapes) had to be left out to open the file. */
@@ -176,8 +195,16 @@ export async function readXlsx(bytes: Uint8Array): Promise<ReadResult> {
       /* fall through */
     }
   }
+  const lean = withoutSheetExtensions(relative ?? bytes);
+  if (lean) {
+    try {
+      return { workbook: await loadExcel(lean), droppedDrawings: false };
+    } catch {
+      /* fall through */
+    }
+  }
   try {
-    return { workbook: await loadExcel(withoutDrawings(relative ?? bytes)), droppedDrawings: true };
+    return { workbook: await loadExcel(withoutDrawings(lean ?? relative ?? bytes)), droppedDrawings: true };
   } catch {
     throw first;
   }

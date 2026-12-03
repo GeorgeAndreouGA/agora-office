@@ -4,7 +4,6 @@
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { DocxEditor, useFonts, type DocxEditorRef } from '@docx-editor.dev/react';
-import { packagedFonts } from '@docx-editor.dev/fonts';
 import '@docx-editor.dev/core/styles/editor.css';
 import './papyros.css';
 import { ConfirmDialog } from '../components/ConfirmDialog';
@@ -14,7 +13,9 @@ import { useDocSession } from '../lib/session';
 import { useToast } from '../lib/toast';
 import type { EditorProps } from '../lib/types';
 import { DeletePageDialog } from './DeletePageDialog';
+import { papyrosFonts } from './fonts';
 import { printDocument } from './print';
+import { quarantine } from './quarantine';
 
 // The packaged Export and Print rows need a server-side PDF converter (a paid add-on).
 // Papyros prints in the browser instead (header button / Ctrl+P), so those rows are hidden.
@@ -30,20 +31,31 @@ const FILE_MENU_OVERRIDES = (
 export default function Papyros({ doc, onExit }: EditorProps) {
   const toast = useToast();
   const editorRef = useRef<DocxEditorRef>(null);
-  const fonts = useFonts(packagedFonts());
+  // Packaged substitutes, plus the shared font map for every family they do not cover.
+  const fontResolver = useMemo(() => papyrosFonts(), []);
+  const fonts = useFonts(fontResolver);
   const [confirmLeave, setConfirmLeave] = useState(false);
   const [printing, setPrinting] = useState<string | null>(null);
   const [pageDialog, setPageDialog] = useState<{ current: number; total: number } | null>(null);
   const [marks, setMarks] = useState(false);
   const bodyRef = useRef<HTMLDivElement>(null);
 
+  // Damaged side parts the editor would refuse are set aside here and put back on every save.
+  const held = useMemo(() => (doc.bytes ? quarantine(doc.bytes) : null), [doc.bytes]);
   // A stable source: a new array identity would make the editor reload the document.
-  const source = useMemo(() => doc.bytes ?? ('blank' as const), [doc.bytes]);
+  const source = useMemo(() => held?.bytes ?? ('blank' as const), [held]);
+  const [notice, setNotice] = useState(() =>
+    held?.parts.length
+      ? `Part of this file (${held.parts.join(', ')}) is damaged, so Papyros set it aside. ` +
+        'It is put back unchanged every time you save.'
+      : '',
+  );
 
   // Set when the editor refuses to open the file: there is no document, so Save must not pretend.
   const openFailedRef = useRef(false);
 
-  const serialize = useCallback(async () => {
+  /** The editor's own bytes, without the set-aside parts (what the PDF builder can open). */
+  const serializeEditor = useCallback(async () => {
     if (openFailedRef.current) throw new Error('this file did not open, so there is nothing to save.');
     let buf: ArrayBuffer | null | undefined;
     try {
@@ -54,6 +66,12 @@ export default function Papyros({ doc, onExit }: EditorProps) {
     if (!buf) throw new Error('the document is still opening. Try again in a moment.');
     return new Uint8Array(buf);
   }, []);
+
+  /** The file to save: the editor's bytes with the set-aside parts put back. */
+  const serialize = useCallback(async () => {
+    const bytes = await serializeEditor();
+    return held ? held.restore(bytes) : bytes;
+  }, [held, serializeEditor]);
 
   const session = useDocSession({
     kind: 'docx',
@@ -95,7 +113,7 @@ export default function Papyros({ doc, onExit }: EditorProps) {
     if (!target) return;
     setPrinting('Building PDF…');
     try {
-      const bytes = await serialize();
+      const bytes = await serializeEditor();
       const { docxToPdf, pdfSavedMessage } = await import('./docxPdf');
       const result = await docxToPdf(bytes, {
         title,
@@ -109,7 +127,7 @@ export default function Papyros({ doc, onExit }: EditorProps) {
     } finally {
       setPrinting(null);
     }
-  }, [printing, serialize, title, toast]);
+  }, [printing, serializeEditor, title, toast]);
 
   // Delete page: Word has no page objects, so this removes what makes the page (papyros/deletePage.ts).
   const openDeletePage = useCallback(() => {
@@ -214,6 +232,14 @@ export default function Papyros({ doc, onExit }: EditorProps) {
       {session.error && (
         <div className="editor-alert" role="alert">
           {session.error}
+        </div>
+      )}
+      {notice && (
+        <div className="editor-notice" role="status">
+          <span>{notice}</span>
+          <button type="button" className="editor-notice__close" onClick={() => setNotice('')} aria-label="Dismiss notice">
+            ×
+          </button>
         </div>
       )}
       <div className="editor-body papyros" ref={bodyRef}>

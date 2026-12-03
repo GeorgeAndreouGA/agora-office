@@ -170,10 +170,38 @@ function readLayout(deck: Deck, part: string, master: Master): Layout | null {
 }
 
 function readSlide(deck: Deck, part: string): Slide | null {
-  const doc = deck.pkg.xml(part);
-  if (!doc) return null;
+  if (!deck.pkg.has(part)) return null; // a link to a slide that is not in the file
   const layoutPart = deck.pkg.relOfType(part, REL.slideLayout)?.target ?? '';
-  return buildSlide(deck, doc, part, layoutPart, part);
+  const doc = deck.pkg.xml(part);
+  if (doc) {
+    try {
+      const slide = buildSlide(deck, doc, part, layoutPart, part);
+      if (slide) return slide;
+    } catch {
+      /* kept as an opaque slide below */
+    }
+  }
+  return opaqueSlide(deck, part, layoutPart);
+}
+
+/** A slide Pinax cannot read: shown as a notice, never edited, saved byte for byte. */
+function opaqueSlide(deck: Deck, part: string, layoutPart: string): Slide | null {
+  const layout = deck.layouts.get(layoutPart) ?? [...deck.layouts.values()][0];
+  if (!layout) return null;
+  const master = deck.masters.get(layout.master) ?? [...deck.masters.values()][0];
+  return {
+    id: newId('s'),
+    part,
+    doc: null,
+    layout: layout.part,
+    elements: [],
+    background: null,
+    hidden: false,
+    notes: null,
+    ctx: master.ctx,
+    showMasterShapes: false,
+    opaque: true,
+  };
 }
 
 /**
@@ -325,10 +353,38 @@ interface Env {
 export function readElements(tree: Element | null, env: Env): SlideElement[] {
   const out: SlideElement[] = [];
   for (const node of kids(tree)) {
-    const el = readElement(node, env);
+    let el: SlideElement | null;
+    try {
+      el = readElement(node, env);
+    } catch {
+      // One element Pinax cannot read must not stop the deck from opening: keep it as an opaque
+      // object, which is drawn as a labelled box and saved exactly as it was.
+      el = env.decorations ? null : opaqueElement(node, env, 'Unreadable object');
+    }
     if (el) out.push(el);
   }
   return out;
+}
+
+function opaqueElement(node: Element, env: Env, label: string): SlideElement {
+  let x: Xfrm | null = null;
+  try {
+    x = readXfrm(find(node, 'a:xfrm') ?? find(node, 'p:xfrm'));
+  } catch {
+    x = null;
+  }
+  return {
+    type: 'frame',
+    id: newId(),
+    name: label,
+    xfrm: x ?? { x: 0, y: 0, w: 0, h: 0, rot: 0, flipH: false, flipV: false },
+    xml: node,
+    owner: env.owner,
+    changed: {},
+    kind: 'other',
+    label,
+    preview: null,
+  };
 }
 
 function readElement(node: Element, env: Env): SlideElement | null {
@@ -348,19 +404,7 @@ function readElement(node: Element, env: Env): SlideElement | null {
   if (is(node, 'p:graphicFrame')) return readGraphicFrame(node, env);
   if (env.decorations) return null;
   // Anything else (ink, content parts...) is kept as an opaque object.
-  const x = readXfrm(find(node, 'a:xfrm') ?? find(node, 'p:xfrm'));
-  return {
-    type: 'frame',
-    id: newId(),
-    name: 'Object',
-    xfrm: x ?? { x: 0, y: 0, w: 0, h: 0, rot: 0, flipH: false, flipV: false },
-    xml: node,
-    owner: env.owner,
-    changed: {},
-    kind: 'other',
-    label: 'Object',
-    preview: null,
-  };
+  return opaqueElement(node, env, 'Object');
 }
 
 export function readXfrm(x: Element | null): Xfrm | null {

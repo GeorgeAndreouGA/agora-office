@@ -159,9 +159,13 @@ function PinaxEditor({ doc, onExit, loaded }: EditorProps & { loaded: Loaded }) 
       const all = stateRef.current.slides;
       const i = all.findIndex((s) => s.id === next.id);
       if (i < 0) return;
+      if (all[i].opaque) {
+        toast.show("This slide can't be edited in Pinax. It is saved exactly as it was.", 'info');
+        return;
+      }
       setSlides(all.map((s, k) => (k === i ? next : s)), group);
     },
-    [setSlides],
+    [setSlides, toast],
   );
   const selectedEls = slide ? slide.elements.filter((e) => selection.has(e.id)) : [];
 
@@ -201,7 +205,13 @@ function PinaxEditor({ doc, onExit, loaded }: EditorProps & { loaded: Loaded }) 
     setSlides(next);
     goTo(to);
   };
-  const toggleHidden = (i: number) => setSlides(slides.map((s, k) => (k === i ? { ...s, hidden: !s.hidden, changed: true } : s)));
+  const toggleHidden = (i: number) => {
+    if (slides[i]?.opaque) {
+      toast.show("This slide can't be edited in Pinax, so it can't be hidden here.", 'info');
+      return;
+    }
+    setSlides(slides.map((s, k) => (k === i ? { ...s, hidden: !s.hidden, changed: true } : s)));
+  };
 
   // ---- elements ----
   const center = (w: number, h: number): Xfrm => ({
@@ -439,7 +449,7 @@ function PinaxEditor({ doc, onExit, loaded }: EditorProps & { loaded: Loaded }) 
   };
 
   const back = () => (session.dirty ? setConfirmLeave(true) : onExit());
-  const notesDisabled = slide?.notes === null && !deck.notesMaster;
+  const notesDisabled = !!slide?.opaque || (slide?.notes === null && !deck.notesMaster);
   const themeColors = Object.values(slide?.ctx.theme.colors ?? {}).slice(0, 10);
 
   return (
@@ -641,7 +651,13 @@ function PinaxEditor({ doc, onExit, loaded }: EditorProps & { loaded: Loaded }) 
             <textarea
               id="px-notes-text"
               className="px-notes__text"
-              placeholder={notesDisabled ? 'This file has no notes page layout, so notes cannot be added.' : 'Click to add notes'}
+              placeholder={
+                slide?.opaque
+                  ? "This slide can't be read, so its notes are kept as they are."
+                  : notesDisabled
+                    ? 'This file has no notes page layout, so notes cannot be added.'
+                    : 'Click to add notes'
+              }
               disabled={notesDisabled}
               value={(slide?.notes ?? []).join('\n')}
               onChange={(e) => slide && setSlide({ ...slide, notes: e.target.value.split('\n'), notesChanged: true, changed: true }, `notes-${slide.id}`)}

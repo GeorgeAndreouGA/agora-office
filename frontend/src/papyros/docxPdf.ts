@@ -23,7 +23,7 @@ import {
   groupPictureLayerDrawing,
   TAB_LEADER_GLYPH,
 } from '@docx-editor.dev/core/layout';
-import { packagedFonts } from '@docx-editor.dev/fonts';
+import { papyrosFonts } from './fonts';
 import { fallbackFonts } from '../lib/pdf/fallback';
 import { BLACK, PdfBuilder, rgb, type PdfFont, type PdfPage, type PlacedGlyph, type Point, type Rgb } from '../lib/pdf/writer';
 
@@ -90,7 +90,7 @@ const nextTick = () => new Promise<void>((r) => setTimeout(r, 0));
 
 export async function docxToPdf(bytes: Uint8Array, options: DocxPdfOptions): Promise<DocxPdfResult> {
   const opened = await openFontBackedDocumentForExport(bytes, {
-    fonts: packagedFonts({ onFailure: () => undefined }),
+    fonts: papyrosFonts(),
     signal: options.signal,
   });
   if (!opened.ok) {

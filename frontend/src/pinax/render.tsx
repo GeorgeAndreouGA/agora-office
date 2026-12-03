@@ -100,6 +100,12 @@ export function SlideView({
         {slide.elements.map((el) => (
           <ElementView key={el.id} el={el} env={env} top />
         ))}
+        {slide.opaque && (
+          <div className="px-opaque-slide" role="note">
+            <strong>This slide can't be shown here</strong>
+            <span>Part of it is written in a way Pinax cannot read. It is kept exactly as it was and saved unchanged.</span>
+          </div>
+        )}
         {children}
       </div>
     </div>
