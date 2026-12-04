@@ -219,6 +219,20 @@ function elementNode(ctx: PatchCtx, el: SlideElement): Element {
 /** A group made in Pinax: a new p:grpSp around its children, each written as on a slide. */
 function builtGroupNode(ctx: PatchCtx, el: GroupEl): Element {
   const doc = ctx.doc;
+  if (el.xml) {
+    // A group from the file with edited children: keep its own properties, rewrite its children.
+    const shell = doc.importNode(el.xml, true) as Element;
+    stripNsDecl(shell);
+    remapRelIds(ctx, shell, el.owner);
+    for (const c of kids(shell)) if (!is(c, 'p:nvGrpSpPr') && !is(c, 'p:grpSpPr') && !is(c, 'p:extLst')) shell.removeChild(c);
+    const nv = path(shell, 'p:nvGrpSpPr', 'p:cNvPr');
+    if (nv && (el.owner === NEW_OWNER || el.owner !== (ctx.src ?? ''))) nv.setAttribute('id', String(ctx.nextId++));
+    const pr = kid(shell, 'p:grpSpPr') ?? shell.insertBefore(make(doc, 'p:grpSpPr'), kids(shell)[1] ?? null);
+    if (el.changed.xfrm) setXfrm(doc, pr, el.xfrm, 'a:xfrm');
+    const ext = kid(shell, 'p:extLst');
+    for (const c of el.children) shell.insertBefore(elementNode(ctx, c), ext);
+    return shell;
+  }
   const n = (v: number) => String(Math.round(v));
   const x = el.xfrm;
   const rot = Math.round(x.rot * 60000) % 21600000;

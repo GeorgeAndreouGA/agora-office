@@ -5,7 +5,8 @@
  * New content is generated as PresentationML and read back through the same reader as a file,
  * so a shape made in Pinax is modelled exactly as it will be saved.
  */
-import { type Deck, type GroupEl, type Paragraph, type ShapeEl, type Slide, type SlideElement, type TextBody, type Xfrm, newId } from './model';
+import { type Deck, type GroupEl, type Paragraph, type ShapeEl, type Slide, type SlideElement, type TableEl, type TextBody, type Xfrm, newId } from './model';
+import { type CellFrom, deleteColumn, deleteRow, insertColumn, insertRow, tableSize } from './pptx/tableEdit';
 import type { Fill, Line } from './pptx/theme';
 import { buildSlide, readFragment } from './pptx/read';
 import { MEDIA_REF, NEW_OWNER } from './pptx/write';
@@ -400,4 +401,77 @@ export function ungroupElements(slide: Slide, ids: ReadonlySet<string>): { slide
     return kids;
   });
   return { slide: { ...slide, elements, changed: true }, ids: out };
+}
+
+// ---------------------------------------------------------------- tables
+
+const TABLE_STYLE = '{5C22544A-7EE6-4342-B048-85BDC9FD1C3A}'; // Medium Style 2 - Accent 1, PowerPoint's default
+
+/** A new table like PowerPoint's Insert > Table: header row, banded rows, default style. */
+export function newTable(deck: Deck, slide: Slide, rows: number, cols: number, x: Xfrm): SlideElement | null {
+  rows = Math.max(1, Math.min(MAX_TABLE, Math.floor(rows)));
+  cols = Math.max(1, Math.min(MAX_TABLE, Math.floor(cols)));
+  const cw = Math.round(x.w / cols);
+  const rh = 370840; // PowerPoint's row height for 18 pt text
+  const cell = '<a:tc><a:txBody><a:bodyPr/><a:lstStyle/><a:p><a:endParaRPr lang="en-US" dirty="0"/></a:p></a:txBody><a:tcPr/></a:tc>';
+  const grid = Array.from({ length: cols }, () => `<a:gridCol w="${cw}"/>`).join('');
+  const trs = Array.from({ length: rows }, () => `<a:tr h="${rh}">${cell.repeat(cols)}</a:tr>`).join('');
+  const frame = { ...x, w: cw * cols, h: rh * rows };
+  return (
+    fragment(
+      deck,
+      slide,
+      `<p:graphicFrame><p:nvGraphicFramePr><p:cNvPr id="2" name="Table"/><p:cNvGraphicFramePr><a:graphicFrameLocks noGrp="1"/></p:cNvGraphicFramePr><p:nvPr/></p:nvGraphicFramePr><p:xfrm><a:off x="${Math.round(frame.x)}" y="${Math.round(frame.y)}"/><a:ext cx="${frame.w}" cy="${frame.h}"/></p:xfrm><a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/table"><a:tbl><a:tblPr firstRow="1" bandRow="1"><a:tableStyleId>${TABLE_STYLE}</a:tableStyleId></a:tblPr><a:tblGrid>${grid}</a:tblGrid>${trs}</a:tbl></a:graphicData></a:graphic></p:graphicFrame>`,
+    )[0] ?? null
+  );
+}
+
+/** PowerPoint allows 75 rows and columns; Pinax stops at the same place. */
+export const MAX_TABLE = 75;
+
+export type TableEdit =
+  | { kind: 'insertRow'; at: number; like: number }
+  | { kind: 'deleteRow'; row: number }
+  | { kind: 'insertColumn'; at: number; like: number }
+  | { kind: 'deleteColumn'; col: number };
+
+/**
+ * Change the rows or columns of a table. The table's XML is edited and read back (so its style
+ * follows the new shape); text typed since the last save is carried over cell by cell. Returns
+ * null when the edit is refused (the last row or column, or past PowerPoint's limit).
+ */
+export function editTable(deck: Deck, slide: Slide, el: TableEl, edit: TableEdit): TableEl | null {
+  if (!el.xml) return null;
+  const node = el.xml.cloneNode(true) as Element;
+  const tbl = node.getElementsByTagNameNS(NS.a, 'tbl')[0];
+  if (!tbl) return null;
+  const size = tableSize(tbl);
+  let from: CellFrom | null;
+  if (edit.kind === 'insertRow') from = size.rows >= MAX_TABLE ? null : insertRow(tbl, edit.at, edit.like);
+  else if (edit.kind === 'deleteRow') from = deleteRow(tbl, edit.row);
+  else if (edit.kind === 'insertColumn') from = size.cols >= MAX_TABLE ? null : insertColumn(tbl, edit.at, edit.like);
+  else from = deleteColumn(tbl, edit.col);
+  if (!from) return null;
+  const xml = new XMLSerializer().serializeToString(node);
+  const tree = parseXml(`<p:spTree ${HEAD}>${xml}</p:spTree>`).documentElement;
+  const read = readFragment(deck, slide, tree, el.owner)[0];
+  if (!read || read.type !== 'table') return null;
+  const textChanged = el.rows.some((r) => r.cells.some((c) => c.changed));
+  const rows = read.rows.map((row, r) => ({
+    ...row,
+    cells: row.cells.map((cell, c) => {
+      const src = from!(r, c);
+      const old = src ? el.rows[src[0]]?.cells[src[1]] : undefined;
+      return old?.changed ? { ...cell, text: old.text, changed: true as const } : cell;
+    }),
+  }));
+  const w = read.cols.reduce((s, v) => s + v, 0);
+  const h = read.rows.reduce((s, r) => s + r.h, 0);
+  return {
+    ...read,
+    id: el.id,
+    rows,
+    xfrm: { ...el.xfrm, w: w || el.xfrm.w, h: h || el.xfrm.h },
+    changed: { ...el.changed, xfrm: true, ...(textChanged ? { cells: true as const } : {}) },
+  };
 }

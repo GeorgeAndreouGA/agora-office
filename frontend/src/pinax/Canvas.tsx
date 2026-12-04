@@ -237,7 +237,8 @@ export function Canvas({ env, slide, selection, setSelection, editing, setEditin
         ))}
         {editingEl && (
           <TextOverlay
-            key={`${editingEl.id}:${editing?.cell?.join(',') ?? ''}`}
+            // A table's rows or columns changing under the cursor gives the cell new text: start over.
+            key={`${editingEl.id}:${editing?.cell?.join(',') ?? ''}:${editingEl.type === 'table' ? `${editingEl.rows.length}x${editingEl.cols.length}` : ''}`}
             el={editingEl}
             cell={editing?.cell}
             env={env}

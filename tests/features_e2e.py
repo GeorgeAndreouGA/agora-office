@@ -6,7 +6,7 @@ Run with the app served at BASE (same as tests/e2e.py), after tests/make_feature
   python3 tests/features_e2e.py http://127.0.0.1:8090/something/ [section ...]
 
 Sections: excel-data (sort, filter, find & replace), excel-rules (conditional formatting and
-data validation), excel-links (hyperlinks and notes), word-find (Find & Replace and Word Count in Papyros), pinax-arrange (align, rotate, group). With no section names, all run.
+data validation), excel-links (hyperlinks and notes), word-find (Find & Replace and Word Count in Papyros), pinax-arrange (align, rotate, group), pinax-tables (insert table, rows and columns), pinax-find (Find & Replace in Pinax). With no section names, all run.
 Each saved file is re-read with openpyxl / python-docx / python-pptx, so what is checked is what
 Office will open, not just what the editor shows.
 """
@@ -655,6 +655,218 @@ def pinax_arrange(browser):
         check(os.path.exists(path[:-5] + '.pdf'), f'LibreOffice opens the arranged deck ({r.returncode})')
 
 
+def pinax_tables(browser):
+    """Pinax Insert Table and the table Layout tools, with merged cells and unsaved text."""
+    from pptx import Presentation
+    print('--- PowerPoint: tables ---')
+    ctx, page = new_page(browser)
+    open_fixture(page, 'features_tables.pptx')
+    page.locator('.hdr__app', has_text='Pinax').wait_for(timeout=20000)
+    page.locator('.px-canvas .px-slide').wait_for(timeout=20000)
+    page.wait_for_timeout(800)
+    tb = page.locator('.px-toolbar')
+    tables = page.locator('.px-canvas [data-top]:has(td[data-cell])')
+
+    def menu(label, item):
+        tb.get_by_role('button', name=f'{label} ▾').click()
+        tb.get_by_role('button', name=item, exact=True).click()
+        page.wait_for_timeout(300)
+
+    def toast_has(text):
+        try:
+            page.locator('.toast', has_text=text).first.wait_for(timeout=3000)
+            return True
+        except Exception:
+            return False
+
+    def cell_text(t, r, c):
+        return tables.nth(t).locator(f'td[data-cell="{r},{c}"]').inner_text().replace('\u200b', '').strip()
+
+    editor_text = lambda: page.locator('.px-text-editor .ProseMirror').inner_text().strip()
+
+    check(tb.get_by_role('button', name='Layout ▾').is_disabled(), 'table Layout is off until a table is selected')
+
+    # Type into a cell, then insert a row above it: the typed text moves down with its row.
+    tables.nth(0).locator('td[data-cell="0,1"]').dblclick()
+    page.locator('.px-text-editor .ProseMirror').wait_for(timeout=5000)
+    page.keyboard.press('End')
+    page.keyboard.type(' typed')
+    page.wait_for_timeout(200)
+    menu('Layout', 'Insert row above')
+    check(editor_text() == 'Head B typed' and cell_text(0, 0, 1) == '' and cell_text(0, 1, 0) == 'Head A', f'a row inserted above keeps unsaved text in its cell, and the cursor stays in it ({editor_text()!r})')
+    menu('Layout', 'Insert column right')
+    check(cell_text(0, 1, 2) == '' and cell_text(0, 1, 3) == 'Head C' and editor_text() == 'Head B typed', f'a column inserted right of the cursor ({cell_text(0, 1, 3)!r})')
+    page.keyboard.press('Escape')
+    page.wait_for_timeout(200)
+    tables.nth(0).locator('td[data-cell="0,0"]').dblclick()
+    page.locator('.px-text-editor .ProseMirror').wait_for(timeout=5000)
+    menu('Layout', 'Delete row')
+    check(tables.nth(0).locator('tr').count() == 2 and cell_text(0, 0, 1) == 'Head B typed' and editor_text() == 'Head A', f'Delete row removes the row with the cursor, which moves to the row below ({editor_text()!r})')
+    page.keyboard.press('Escape')
+    page.wait_for_timeout(200)
+
+    # The merged table: delete the first row of a vertical merge; the merge and its text move down.
+    page.locator('.px-canvas').click(position={'x': 3, 'y': 3})
+    tables.nth(1).locator('td[data-cell="0,0"]').dblclick()
+    page.locator('.px-text-editor .ProseMirror').wait_for(timeout=5000)
+    menu('Layout', 'Delete row')
+    page.keyboard.press('Escape')
+    page.wait_for_timeout(200)
+
+    # Without a cursor in a cell, inserting appends and deleting asks for a cell.
+    page.locator('.px-canvas').click(position={'x': 3, 'y': 3})
+    tables.nth(1).click()
+    menu('Layout', 'Insert row below')
+    menu('Layout', 'Delete column')
+    check(toast_has('Double-click a cell'), 'Delete column without a cell says what to do')
+
+    # Insert > Table: 3 columns by 4 rows, then refuse to delete the last row of a 1x1 table.
+    page.locator('.px-canvas').click(position={'x': 3, 'y': 3})
+    tb.get_by_role('button', name='Table ▾').click()
+    tb.get_by_role('button', name='3 by 4 table').hover()
+    check('3 × 4 table' in tb.locator('.px-table-pick__label').inner_text(), 'the size picker shows the size it will insert')
+    tb.get_by_role('button', name='3 by 4 table').click()
+    page.wait_for_timeout(300)
+    check(tables.count() == 3, f'Insert Table adds a table ({tables.count()})')
+    check(tables.nth(2).locator('tr').count() == 4 and tables.nth(2).locator('tr').first.locator('td').count() == 3, 'the new table has 4 rows of 3 cells')
+    tables.nth(2).locator('td[data-cell="0,0"]').dblclick()
+    page.locator('.px-text-editor .ProseMirror').wait_for(timeout=5000)
+    page.keyboard.type('New head')
+    page.keyboard.press('Escape')
+    page.wait_for_timeout(200)
+    page.locator('.px-canvas').click(position={'x': 3, 'y': 3})
+    tb.get_by_role('button', name='Table ▾').click()
+    tb.get_by_role('button', name='1 by 1 table').click()
+    page.wait_for_timeout(300)
+    tables.nth(3).locator('td[data-cell="0,0"]').dblclick()
+    page.locator('.px-text-editor .ProseMirror').wait_for(timeout=5000)
+    menu('Layout', 'Delete row')
+    check(toast_has('at least one row'), 'the last row of a table is not deleted, and Pinax says so')
+    menu('Layout', 'Delete table')
+    page.wait_for_timeout(300)
+    check(tables.count() == 3, 'Delete table removes the table')
+
+    path = save(page, 'tables.pptx')
+    sl = Presentation(path).slides[0]
+    tbls = [sh.table for sh in sl.shapes if sh.has_table]
+    check(len(tbls) == 3, f'three tables are saved ({len(tbls)})')
+    if len(tbls) == 3:
+        t0, t1, t2 = tbls
+        g0 = [[c.text for c in r.cells] for r in t0.rows]
+        check(len(t0.columns) == 4 and len(t0.rows) == 2 and ['Head A', 'Head B typed', '', 'Head C'] in g0, f'the first table has its new column, the typed text, and its rows ({g0})')
+        frame0 = [sh for sh in sl.shapes if sh.has_table][0]
+        check(abs(frame0.width - sum(c.width for c in t0.columns)) <= 4, f'the table frame grows with its columns ({frame0.width} vs {sum(c.width for c in t0.columns)})')
+        g1 = [[c.text for c in r.cells] for r in t1.rows]
+        m = t1.cell(0, 0)
+        check(not m.is_merge_origin and m.text == 'Merged' and g1[0] == ['Merged', 'r1'], f'deleting the first row of a two-row merge leaves one cell with the text ({g1}, span {m.span_height})')
+        check(len(t1.rows) == 3 and g1[-1] == ['', ''], f'Insert row below with no cursor appends a row ({g1})')
+        check(len(t2.rows) == 4 and len(t2.columns) == 3 and t2.cell(0, 0).text == 'New head', f'the inserted table is saved with its text ({len(t2.rows)}x{len(t2.columns)})')
+        tblPr = t2._tbl.tblPr
+        check(tblPr.get('firstRow') == '1' and tblPr.get('bandRow') == '1', 'the inserted table has a header row and banded rows, as in PowerPoint')
+    ids = [int(e.get('id')) for e in sl.shapes._spTree.iter('{http://schemas.openxmlformats.org/presentationml/2006/main}cNvPr')]
+    check(len(ids) == len(set(ids)), f'every shape has its own id ({sorted(ids)})')
+    errs = [e for e in page.errors if 'CSP' not in e]
+    check(not errs, f'no console errors with tables {errs[:3]}')
+    ctx.close()
+    if shutil.which('soffice'):
+        r = subprocess.run(['soffice', '--headless', '--convert-to', 'pdf', '--outdir', OUT, path], capture_output=True, timeout=120)
+        check(os.path.exists(path[:-5] + '.pdf'), f'LibreOffice opens the deck with edited tables ({r.returncode})')
+
+
+def pinax_find(browser):
+    """Pinax Find and Replace across slides, runs, notes, tables and groups."""
+    from pptx import Presentation
+    print('--- PowerPoint: Find & Replace ---')
+    ctx, page = new_page(browser)
+    open_fixture(page, 'features_find.pptx')
+    page.locator('.hdr__app', has_text='Pinax').wait_for(timeout=20000)
+    page.locator('.px-canvas .px-slide').wait_for(timeout=20000)
+    page.wait_for_timeout(800)
+    panel = page.locator('.find-replace')
+    status = panel.locator('.find-replace__status')
+    find = panel.get_by_label('Find what')
+    repl = panel.get_by_label('Replace with')
+
+    def count(q, case=False, whole=False):
+        panel.get_by_label('Match case').set_checked(case)
+        panel.get_by_label('Find whole words only').set_checked(whole)
+        find.fill(q)
+        page.wait_for_timeout(200)
+        return status.inner_text().strip()
+
+    page.keyboard.press('Control+h')
+    panel.wait_for(timeout=5000)
+    check(find.evaluate('e => e === document.activeElement'), 'Ctrl+H opens Find and Replace in Pinax')
+    check(count('agora') == '7 matches', f'finds on every slide, in notes, tables and groups, across runs ({status.inner_text()!r})')
+    check(count('agora', case=True) == '5 matches', f'Match case ({status.inner_text()!r})')
+    check(count('agora', whole=True) == '6 matches', f'Find whole words only ({status.inner_text()!r})')
+    check(count('zzz') == 'No matches', 'a missing word says No matches')
+    count('agora', whole=True)
+    panel.get_by_role('button', name='Find next').click()
+    page.wait_for_timeout(200)
+    check(status.inner_text().strip() == '1 of 6 matches · slide 1', f'Find next starts on this slide ({status.inner_text()!r})')
+    for _ in range(3):
+        panel.get_by_role('button', name='Find next').click()
+    page.wait_for_timeout(200)
+    st = status.inner_text().strip()
+    check(st == '4 of 6 matches · slide 2', f'Find next moves on to the next slide ({st!r})')
+    check('px-thumb--current' in (page.locator('.px-thumb').nth(1).get_attribute('class') or ''), 'the slide with the match is shown')
+    check(page.locator('.px-canvas .px-sel').count() == 1, 'the object with the match is selected')
+    panel.get_by_role('button', name='Previous').click()
+    page.wait_for_timeout(200)
+    check(status.inner_text().strip() == '3 of 6 matches · slide 1 notes', f'a match in the notes says so ({status.inner_text()!r})')
+
+    repl.fill('Stoa')
+    panel.get_by_role('button', name='Replace all').click()
+    page.wait_for_timeout(300)
+    check(status.inner_text().strip() == 'Replaced 6 matches.', f'Replace all ({status.inner_text()!r})')
+    check(count('agora') == '1 match', f'only agoraphobia is left ({status.inner_text()!r})')
+    check(page.locator('.hdr__pill--dirty').count() == 1, 'Replace all marks the presentation unsaved')
+    page.keyboard.press('Escape')
+    page.wait_for_timeout(200)
+    check(panel.count() == 0, 'Escape closes Find and Replace')
+    page.keyboard.press('Control+z')
+    page.wait_for_timeout(300)
+    page.keyboard.press('Control+f')
+    panel.wait_for(timeout=5000)
+    check(count('agora') == '7 matches', f'one Ctrl+Z undoes the whole Replace all ({status.inner_text()!r})')
+    page.keyboard.press('Escape')
+    page.keyboard.press('Control+y')
+    page.wait_for_timeout(300)
+    page.get_by_role('button', name='Find & Replace').click()
+    panel.wait_for(timeout=5000)
+    check(count('agora') == '1 match', f'Ctrl+Y redoes it ({status.inner_text()!r})')
+
+    count('agoraphobia')
+    repl.fill('fear')
+    panel.get_by_role('button', name='Replace', exact=True).click()
+    page.wait_for_timeout(200)
+    check(status.inner_text().strip().startswith('1 of 1 match'), f'Replace first goes to the match ({status.inner_text()!r})')
+    panel.get_by_role('button', name='Replace', exact=True).click()
+    page.wait_for_timeout(300)
+    check(status.inner_text().strip() == 'All done.', f'then replaces it ({status.inner_text()!r})')
+    panel.get_by_label('Close Find and Replace').click()
+
+    path = save(page, 'find.pptx')
+    prs = Presentation(path)
+    s1, s2, s3 = prs.slides
+    check(s1.shapes.title.text == 'The Stoa', f'the title is replaced ({s1.shapes.title.text!r})')
+    runs = s1.placeholders[1].text_frame.paragraphs[0].runs
+    check(''.join(r.text for r in runs) == 'The Stoa of Athens' and runs[0].font.bold, f'a match across two runs takes the first run\'s format ({[(r.text, r.font.bold) for r in runs]})')
+    check(s1.notes_slide.notes_text_frame.text == 'Mention the Stoa.', f'notes are replaced ({s1.notes_slide.notes_text_frame.text!r})')
+    tbl = [sh for sh in s2.shapes if sh.has_table][0].table
+    grp = [sh for sh in s2.shapes if sh.shape_type == 6]
+    check(tbl.cell(0, 0).text == 'Stoa' and tbl.cell(0, 1).text == 'market', 'table cells are replaced')
+    check(len(grp) == 1 and grp[0].shapes[0].text_frame.text == 'Stoa fear', f'text inside a group is replaced and the group kept ({grp and grp[0].shapes[0].text_frame.text!r})')
+    check([sh.text_frame.text for sh in s3.shapes if sh.has_text_frame] == ['Stoa'], 'other slides are replaced too')
+    errs = [e for e in page.errors if 'CSP' not in e]
+    check(not errs, f'no console errors in Find and Replace {errs[:3]}')
+    ctx.close()
+    if shutil.which('soffice'):
+        r = subprocess.run(['soffice', '--headless', '--convert-to', 'pdf', '--outdir', OUT, path], capture_output=True, timeout=120)
+        check(os.path.exists(path[:-5] + '.pdf'), f'LibreOffice opens the replaced deck ({r.returncode})')
+
+
 with sync_playwright() as p:
     browser = p.chromium.launch(args=['--no-sandbox'])
     if wanted('excel-data'):
@@ -667,6 +879,10 @@ with sync_playwright() as p:
         word_find(browser)
     if wanted('pinax-arrange'):
         pinax_arrange(browser)
+    if wanted('pinax-tables'):
+        pinax_tables(browser)
+    if wanted('pinax-find'):
+        pinax_find(browser)
     browser.close()
 
 print()

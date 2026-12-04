@@ -171,10 +171,62 @@ def pinax_arrange_deck():
     prs.save(os.path.join(FIX, 'features_arrange.pptx'))
 
 
+def pinax_tables_deck():
+    """A plain 2x3 table with a header row, and one with a vertical merge."""
+    from pptx import Presentation
+    from pptx.util import Inches
+    prs = Presentation()
+    prs.slide_width, prs.slide_height = Inches(13.333), Inches(7.5)
+    s = prs.slides.add_slide(prs.slide_layouts[6])
+    t = s.shapes.add_table(2, 3, Inches(0.5), Inches(0.5), Inches(6), Inches(1)).table
+    for c, v in enumerate(['Head A', 'Head B', 'Head C']):
+        t.cell(0, c).text = v
+    for c, v in enumerate(['1', '2', '3']):
+        t.cell(1, c).text = v
+    m = s.shapes.add_table(3, 2, Inches(7), Inches(0.5), Inches(4), Inches(1.5)).table
+    m.cell(0, 0).merge(m.cell(1, 0))
+    m.cell(0, 0).text = 'Merged'
+    m.cell(0, 1).text = 'r0'
+    m.cell(1, 1).text = 'r1'
+    m.cell(2, 0).text = 'x'
+    m.cell(2, 1).text = 'y'
+    prs.save(os.path.join(FIX, 'features_tables.pptx'))
+
+
+def pinax_find_deck():
+    """Text to find on slides, across runs, in notes, a table and a group."""
+    from pptx import Presentation
+    from pptx.util import Inches
+    from pptx.enum.shapes import MSO_SHAPE
+    prs = Presentation()
+    s1 = prs.slides.add_slide(prs.slide_layouts[1])
+    s1.shapes.title.text = 'The Agora'
+    p = s1.placeholders[1].text_frame.paragraphs[0]
+    r1 = p.add_run()
+    r1.text = 'The ag'
+    r1.font.bold = True
+    r2 = p.add_run()
+    r2.text = 'ora of Athens'
+    s1.notes_slide.notes_text_frame.text = 'Mention the agora.'
+    s2 = prs.slides.add_slide(prs.slide_layouts[6])
+    t = s2.shapes.add_table(1, 2, Inches(0.5), Inches(0.5), Inches(4), Inches(0.5)).table
+    t.cell(0, 0).text = 'agora'
+    t.cell(0, 1).text = 'market'
+    g = s2.shapes.add_group_shape()
+    sh = g.shapes.add_shape(MSO_SHAPE.RECTANGLE, Inches(1), Inches(3), Inches(4), Inches(1))
+    sh.text_frame.text = 'agora agoraphobia'
+    s3 = prs.slides.add_slide(prs.slide_layouts[6])
+    sh = s3.shapes.add_shape(MSO_SHAPE.RECTANGLE, Inches(1), Inches(1), Inches(3), Inches(1))
+    sh.text_frame.text = 'AGORA'
+    prs.save(os.path.join(FIX, 'features_find.pptx'))
+
+
 if __name__ == '__main__':
     filters_workbook()
     cf_dv_workbook()
     links_notes_workbook()
     word_find_document()
     pinax_arrange_deck()
+    pinax_tables_deck()
+    pinax_find_deck()
     print('feature fixtures written to', FIX)
