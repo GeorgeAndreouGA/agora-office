@@ -10,10 +10,11 @@
 import { strFromU8, unzipSync } from 'fflate';
 import { GateError, inspectPackage, isSafeProlog } from '../../lib/fileGate';
 import type { MediaStore } from '../media';
-import type { Deck, DeckState, GroupEl, Paragraph, RunProps, Slide, SlideElement, TableEl, TextBody, Xfrm } from '../model';
+import type { Deck, DeckState, FrameEl, GroupEl, Paragraph, RunProps, Slide, SlideElement, TableEl, TextBody, Xfrm } from '../model';
 import { CT, PkgWriter, REL, resolveTarget, type Pkg } from './package';
 import { readRunProps } from './read';
 import { writeTransition } from './transition';
+import { chartWorkbook, chartXml, patchChartXml } from './chart';
 import type { Color, Fill, Line } from './theme';
 import { NS, attr, esc, insertOrdered, is, kid, kids, make, parseXml, path, removeKids, setAttr } from './xml';
 
@@ -199,6 +200,11 @@ function writeSlide(deck: Deck, w: PkgWriter, slide: Slide, target: string) {
   else root.removeAttribute('show');
 
   writeNotes(ctx, srcNotes);
+  // A chart whose data changed now points at a new part: drop links to charts nothing uses any more,
+  // so the old chart part and its workbook are not carried along.
+  const used = new Set(Array.from(doc.getElementsByTagNameNS(NS.c, 'chart'), (c) => c.getAttributeNS(NS.r, 'id')));
+  const live = w.relsOf(pkg, target);
+  if (live.some((r) => r.type === REL_CHART && !used.has(r.id))) w.setRels(target, live.filter((r) => r.type !== REL_CHART || used.has(r.id)));
   w.setXml(target, doc);
 }
 
@@ -330,6 +336,7 @@ function patchElement(ctx: PatchCtx, node: Element, el: SlideElement) {
       setXfrm(doc, node, el.xfrm, 'p:xfrm');
     }
     if (el.changed.cells && el.type === 'table') writeCells(ctx, node, el);
+    if (el.type === 'frame' && el.kind === 'chart' && el.changed.chart && el.chart) writeChart(ctx, node, el);
   }
 }
 
@@ -536,6 +543,36 @@ function writeCells(ctx: PatchCtx, node: Element, el: TableEl) {
       if (cell?.changed) writeTextBody(ctx, tc, cell.text, 'a:txBody');
     });
   });
+}
+
+// ---------------------------------------------------------------- charts
+
+const REL_CHART = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships/chart';
+const REL_PACKAGE = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships/package';
+const CT_CHART = 'application/vnd.openxmlformats-officedocument.drawingml.chart+xml';
+const CT_XLSX = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
+
+/**
+ * An edited or new chart: a new chart part (the original one may be shared with a copy of the
+ * slide, so it is never changed), its embedded workbook, and the slide's link to it.
+ */
+function writeChart(ctx: PatchCtx, node: Element, el: FrameEl) {
+  const { w, deck } = ctx;
+  const chartEl = node.getElementsByTagNameNS(NS.c, 'chart')[0];
+  if (!chartEl || !el.chart) return;
+  const part = w.freshName('ppt/charts', 'chart', 'xml');
+  const book = w.freshName('ppt/embeddings', 'Microsoft_Excel_Worksheet', 'xlsx');
+  w.parts.set(book, chartWorkbook(el.chart));
+  w.written.add(book);
+  // Keep the original chart's style and colour parts; replace its workbook.
+  const rels = el.chartPart ? w.relsOf(deck.pkg, el.chartPart).filter((r) => r.type !== REL_PACKAGE && !r.external).map((r) => ({ ...r })) : [];
+  w.setRels(part, rels);
+  const rId = w.addRel(deck.pkg, part, REL_PACKAGE, book);
+  const xml = el.chartDoc ? patchChartXml(el.chartDoc, el.chart, rId) : chartXml(el.chart, rId);
+  w.setXml(part, xml);
+  w.overrides.set(part, CT_CHART);
+  if (!w.defaults.has('xlsx')) w.defaults.set('xlsx', CT_XLSX);
+  chartEl.setAttributeNS(NS.r, 'r:id', w.addRel(deck.pkg, ctx.target, REL_CHART, part));
 }
 
 // ---------------------------------------------------------------- notes

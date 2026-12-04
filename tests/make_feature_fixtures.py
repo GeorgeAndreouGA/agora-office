@@ -243,6 +243,66 @@ def pinax_design_deck():
     prs.save(os.path.join(FIX, 'features_design.pptx'))
 
 
+def pinax_charts_deck():
+    """Charts as PowerPoint makes them: a column chart with a coloured series, a pie, a line with
+    data labels, an XY scatter, and a radar chart Pinax shows but cannot edit."""
+    from pptx import Presentation
+    from pptx.util import Inches
+    from pptx.chart.data import CategoryChartData, XyChartData
+    from pptx.enum.chart import XL_CHART_TYPE, XL_LEGEND_POSITION
+    from pptx.dml.color import RGBColor
+    prs = Presentation()
+    box = (Inches(1), Inches(1.5), Inches(8), Inches(5))
+
+    s = prs.slides.add_slide(prs.slide_layouts[5])
+    s.shapes.title.text = 'Sales'
+    cd = CategoryChartData()
+    cd.categories = ['North', 'South', 'East']
+    cd.add_series('2023', (10, 20, 30))
+    cd.add_series('2024', (15, 25, 35))
+    ch = s.shapes.add_chart(XL_CHART_TYPE.COLUMN_CLUSTERED, *box, cd).chart
+    ch.has_title = True
+    ch.chart_title.text_frame.text = 'Sales by region'
+    ch.has_legend = True
+    ch.legend.position = XL_LEGEND_POSITION.BOTTOM
+    ch.legend.include_in_layout = False
+    fill = ch.plots[0].series[1].format.fill
+    fill.solid()
+    fill.fore_color.rgb = RGBColor(0x2E, 0x8B, 0x57)
+
+    s = prs.slides.add_slide(prs.slide_layouts[5])
+    s.shapes.title.text = 'Share'
+    cd = CategoryChartData()
+    cd.categories = ['Rent', 'Food', 'Other']
+    cd.add_series('Budget', (50, 30, 20))
+    ch = s.shapes.add_chart(XL_CHART_TYPE.PIE, *box, cd).chart
+    ch.has_legend = True
+
+    s = prs.slides.add_slide(prs.slide_layouts[5])
+    s.shapes.title.text = 'Trend'
+    cd = CategoryChartData()
+    cd.categories = ['Jan', 'Feb', 'Mar', 'Apr']
+    cd.add_series('Visitors', (100, None, 140, 90))
+    ch = s.shapes.add_chart(XL_CHART_TYPE.LINE_MARKERS, *box, cd).chart
+    ch.plots[0].has_data_labels = True
+
+    s = prs.slides.add_slide(prs.slide_layouts[5])
+    s.shapes.title.text = 'Spread'
+    xy = XyChartData()
+    sr = xy.add_series('Points')
+    for x, y in ((1, 2), (2, 4.5), (3, 3), (5, 8)):
+        sr.add_data_point(x, y)
+    s.shapes.add_chart(XL_CHART_TYPE.XY_SCATTER, *box, xy)
+
+    s = prs.slides.add_slide(prs.slide_layouts[5])
+    s.shapes.title.text = 'Radar'
+    cd = CategoryChartData()
+    cd.categories = ['A', 'B', 'C', 'D']
+    cd.add_series('Skill', (3, 4, 2, 5))
+    s.shapes.add_chart(XL_CHART_TYPE.RADAR, *box, cd)
+    prs.save(os.path.join(FIX, 'features_charts.pptx'))
+
+
 if __name__ == '__main__':
     filters_workbook()
     cf_dv_workbook()
@@ -252,4 +312,5 @@ if __name__ == '__main__':
     pinax_tables_deck()
     pinax_find_deck()
     pinax_design_deck()
+    pinax_charts_deck()
     print('feature fixtures written to', FIX)

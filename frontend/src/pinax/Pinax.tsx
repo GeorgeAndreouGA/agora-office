@@ -10,12 +10,13 @@ import { useDocSession } from '../lib/session';
 import { useToast } from '../lib/toast';
 import type { EditorProps } from '../lib/types';
 import { Canvas, type Editing } from './Canvas';
+import { ChartEditor } from './ChartEditor';
 import type { Hit } from './find';
 import { PinaxFind } from './PinaxFind';
 import { type FontRegistry, loadFonts } from './fonts';
 import { useHistory } from './history';
 import { MediaStore } from './media';
-import { type Align, type Deck, type DeckState, type RunProps, type ShapeEl, type Slide, type SlideElement, type TableEl, type TextBody, type Xfrm, EMU_PER_PX, isTextual } from './model';
+import { type Align, type Deck, type DeckState, type FrameEl, type RunProps, type ShapeEl, type Slide, type SlideElement, type TableEl, type TextBody, type Xfrm, EMU_PER_PX, isTextual } from './model';
 import {
   SHAPE_CHOICES,
   alignElements,
@@ -28,6 +29,7 @@ import {
   flipElements,
   groupElements,
   groupProblem,
+  newChart,
   newPicture,
   newShape,
   newSlide,
@@ -36,6 +38,7 @@ import {
   reorder,
   rotateElements,
   ungroupElements,
+  withChartData,
   withFill,
   withLine,
   type AlignHow,
@@ -43,6 +46,7 @@ import {
   type ZMove,
 } from './ops';
 import { blankDeckBytes } from './pptx/blank';
+import { CHART_KINDS, sampleChart, type ChartData, type ChartKind } from './pptx/chart';
 import { DeckError, openDeck } from './pptx/read';
 import { TRANSITIONS, type Dir, type Transition, type TransitionKind } from './pptx/transition';
 import { type Color, cssColor } from './pptx/theme';
@@ -293,6 +297,38 @@ function PinaxEditor({ doc, onExit, loaded }: EditorProps & { loaded: Loaded }) 
     const w = deck.size.cx * 0.6;
     addElement(newTable(deck, slide, rows, cols, center(w, 370840 * rows)));
   };
+  // ---- charts ----
+  // The chart whose data is open in the editor.
+  const [chartOpen, setChartOpen] = useState<{ slideId: string; elId: string; data: ChartData; kindEditable: boolean } | null>(null);
+  const chartEl = selectedEls.length === 1 && selectedEls[0].type === 'frame' && selectedEls[0].chart ? (selectedEls[0] as FrameEl) : null;
+  const openChart = (elId: string, sl: Slide | undefined = slide) => {
+    const el = sl?.elements.find((x) => x.id === elId);
+    if (!sl || !el || el.type !== 'frame' || !el.chart) return;
+    if (sl.opaque) return;
+    if (el.chart.combo) {
+      toast.show('This chart mixes chart types, so its data can only be edited in PowerPoint. It is shown and saved as it is.', 'info');
+      return;
+    }
+    setChartOpen({ slideId: sl.id, elId, data: el.chart, kindEditable: !el.chartDoc });
+  };
+  const insertChart = (kind: ChartKind) => {
+    if (!slide) return;
+    const el = newChart(deck, slide, sampleChart(kind), center(deck.size.cx * 0.6, deck.size.cy * 0.6));
+    if (!el) return;
+    addElement(el);
+    // The slide in state does not have the chart yet: open the editor on the new element directly.
+    setChartOpen({ slideId: slide.id, elId: el.id, data: el.chart!, kindEditable: true });
+  };
+  const saveChart = (data: ChartData) => {
+    const open = chartOpen;
+    setChartOpen(null);
+    if (!open) return;
+    const cur = stateRef.current.slides.find((x) => x.id === open.slideId);
+    const el = cur?.elements.find((x) => x.id === open.elId);
+    if (!cur || !el || el.type !== 'frame') return;
+    setSlide({ ...cur, elements: cur.elements.map((x) => (x.id === el.id ? withChartData(el, data) : x)), changed: true });
+  };
+
   // The table being worked on and the cell with the cursor, if any.
   const tableEl = selectedEls.length === 1 && selectedEls[0].type === 'table' ? (selectedEls[0] as TableEl) : null;
   const tableCell = tableEl && editing?.elId === tableEl.id ? (editing.cell ?? null) : null;
@@ -668,6 +704,22 @@ function PinaxEditor({ doc, onExit, loaded }: EditorProps & { loaded: Loaded }) 
           <button type="button" className="px-tb px-tb--text" onClick={() => pictureInput.current?.click()}>
             Picture
           </button>
+          <Menu label="Chart" title="Insert a chart" disabled={!slide || !!slide.opaque}>
+            {CHART_KINDS.map((k) => (
+              <button key={k.kind} type="button" onClick={() => insertChart(k.kind)}>
+                {k.label}
+              </button>
+            ))}
+          </Menu>
+          <button
+            type="button"
+            className="px-tb px-tb--text"
+            disabled={!chartEl}
+            onClick={() => chartEl && openChart(chartEl.id)}
+            title="Edit the data of the selected chart (or double-click it)"
+          >
+            Edit data
+          </button>
           <input
             ref={pictureInput}
             type="file"
@@ -936,6 +988,7 @@ function PinaxEditor({ doc, onExit, loaded }: EditorProps & { loaded: Loaded }) 
               onSlide={setSlide}
               textApiRef={textApi}
               onTextSelection={() => setTick((t) => t + 1)}
+              onEditChart={(id) => openChart(id)}
             />
           )}
           <div className="px-notes">
@@ -960,6 +1013,8 @@ function PinaxEditor({ doc, onExit, loaded }: EditorProps & { loaded: Loaded }) 
           </div>
         </div>
       </div>
+
+      <ChartEditor data={chartOpen?.data ?? null} kindEditable={!!chartOpen?.kindEditable} onCancel={() => setChartOpen(null)} onSave={saveChart} />
 
       {showFrom !== null && <Slideshow env={env} slides={slides} start={showFrom} onClose={() => setShowFrom(null)} />}
 

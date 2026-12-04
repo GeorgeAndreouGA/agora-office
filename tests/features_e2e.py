@@ -6,7 +6,7 @@ Run with the app served at BASE (same as tests/e2e.py), after tests/make_feature
   python3 tests/features_e2e.py http://127.0.0.1:8090/something/ [section ...]
 
 Sections: excel-data (sort, filter, find & replace), excel-rules (conditional formatting and
-data validation), excel-links (hyperlinks and notes), word-find (Find & Replace and Word Count in Papyros), pinax-arrange (align, rotate, group), pinax-tables (insert table, rows and columns), pinax-find (Find & Replace in Pinax), pinax-design (backgrounds and transitions). With no section names, all run.
+data validation), excel-links (hyperlinks and notes), word-find (Find & Replace and Word Count in Papyros), pinax-arrange (align, rotate, group), pinax-tables (insert table, rows and columns), pinax-find (Find & Replace in Pinax), pinax-design (backgrounds and transitions), pinax-charts (show, insert and edit charts). With no section names, all run.
 Each saved file is re-read with openpyxl / python-docx / python-pptx, so what is checked is what
 Office will open, not just what the editor shows.
 """
@@ -977,6 +977,165 @@ def pinax_design(browser):
         check(os.path.exists(path[:-5] + '.pdf'), f'LibreOffice opens the deck with backgrounds and transitions ({r.returncode})')
 
 
+def pinax_charts(browser):
+    """Charts from PowerPoint shown, edited and inserted, saved with real chart parts and workbooks."""
+    print('--- PowerPoint: charts ---')
+    from pptx import Presentation
+    import io
+    import openpyxl
+    ctx, page = new_page(browser)
+    open_fixture(page, 'features_charts.pptx')
+    page.locator('.hdr__app', has_text='Pinax').wait_for(timeout=20000)
+    page.locator('.px-canvas .px-slide').wait_for(timeout=20000)
+    page.wait_for_timeout(800)
+    tb = page.locator('.px-toolbar')
+    thumbs = page.locator('.px-thumb__btn')
+    canvas = page.locator('.px-canvas')
+    dlg = page.locator('dialog.px-chart-editor')
+
+    def parts(name):
+        return canvas.locator(f'svg.px-chart [data-part="{name}"]').count()
+
+    def go(i):
+        thumbs.nth(i).click()
+        page.wait_for_timeout(300)
+
+    # Shown as in the file.
+    check(canvas.locator('[data-chart="column"]').count() == 1 and parts('bar') == 6, f'a column chart is drawn with a bar per value ({parts("bar")})')
+    check(canvas.locator('svg.px-chart [data-part="title"]').text_content() == 'Sales by region', 'the chart title shows')
+    green = canvas.locator('svg.px-chart [data-part="bar"]').nth(1).get_attribute('fill')
+    check(green and green.upper() == '#2E8B57', f"a series colour set in the file is used ({green})")
+    go(1)
+    check(parts('slice') == 3, 'a pie shows a slice per value')
+    go(2)
+    check(parts('line') == 1 and parts('marker') == 3 and parts('label') == 3, f'a line with an empty cell skips it, with markers and labels ({parts("marker")}, {parts("label")})')
+    go(3)
+    check(parts('point') == 4, 'a scatter chart shows its points')
+    go(4)
+    check(canvas.locator('svg.px-chart').count() == 0 and canvas.get_by_text('not editable here').count() == 1, 'a radar chart is kept, marked as not editable')
+    canvas.locator('.px-slide [data-top]').last.click()
+    page.wait_for_timeout(200)
+    check(tb.get_by_role('button', name='Edit data').is_disabled(), 'Edit data is off for a chart Pinax cannot draw')
+
+    # Edit data of a chart from the file: double-click it.
+    go(0)
+    canvas.locator('[data-chart="column"]').dblclick()
+    dlg.wait_for(timeout=3000)
+    check(dlg.get_by_label('Kind').is_disabled(), "a chart from the file keeps its kind")
+    check(dlg.get_by_label('2023, South').input_value() == '20', 'the editor shows the values')
+    dlg.get_by_label('2023, South').fill('22')
+    dlg.get_by_role('button', name='Add category').click()
+    dlg.get_by_label('Category 4 name').fill('West')
+    dlg.get_by_label('2023, West').fill('5')
+    dlg.get_by_label('2024, West').fill('1,000')
+    dlg.get_by_label('2024, East').fill('abc')
+    check('is-bad' in (dlg.get_by_label('2024, East').get_attribute('class') or ''), 'a cell that is not a number is marked')
+    dlg.get_by_role('button', name='Apply').click()
+    check('not numbers' in dlg.locator('[role=alert]').inner_text(), 'Apply refuses text in a number cell')
+    dlg.get_by_label('2024, East').fill('')
+    dlg.get_by_role('button', name='Add series').click()
+    dlg.get_by_label('Series 3 name').fill('2025')
+    dlg.get_by_label('2025, North').fill('-4')
+    dlg.get_by_role('button', name='Remove row 2').click()
+    dlg.get_by_label('Data labels').check()
+    dlg.get_by_role('button', name='Apply').click()
+    page.wait_for_timeout(300)
+    check(not dlg.is_visible(), 'Apply closes the editor')
+    # North, East, West x 3 series, less the emptied East 2024 and the empty East/West of 2025.
+    check(parts('bar') == 6 and parts('label') == 6, f'the chart redraws with the new data ({parts("bar")} bars, {parts("label")} labels)')
+    page.keyboard.press('Control+z')
+    page.wait_for_timeout(300)
+    check(parts('bar') == 6 and parts('label') == 0, f'undo brings the old data back ({parts("bar")}, {parts("label")})')
+    page.keyboard.press('Control+y')
+    page.wait_for_timeout(300)
+    check(parts('label') == 6, 'redo applies it again')
+
+    # Cancel leaves the chart alone.
+    canvas.locator('[data-chart="column"]').dblclick()
+    dlg.wait_for(timeout=3000)
+    dlg.get_by_label('Title').fill('Changed')
+    page.keyboard.press('Escape')
+    page.wait_for_timeout(200)
+    check(not dlg.is_visible() and canvas.locator('svg.px-chart [data-part="title"]').text_content() == 'Sales by region', 'Escape cancels the edit')
+
+    # A pie holds one series.
+    go(1)
+    canvas.locator('[data-chart="pie"]').dblclick()
+    dlg.wait_for(timeout=3000)
+    check(dlg.get_by_role('button', name='Add series').is_disabled(), 'a pie takes one series')
+    check(dlg.locator('[aria-label="Remove series Budget"]').is_disabled(), 'the last series cannot be removed')
+    dlg.get_by_label('Title').fill('')
+    dlg.get_by_role('button', name='Apply').click()
+    page.wait_for_timeout(300)
+    check(canvas.locator('svg.px-chart [data-part="title"]').count() == 0, "clearing the title removes it")
+
+    # Insert a new chart, change its kind, and edit it.
+    go(2)
+    tb.get_by_role('button', name='Chart ▾').click()
+    tb.get_by_role('button', name='Column', exact=True).click()
+    dlg.wait_for(timeout=3000)
+    check(not dlg.get_by_label('Kind').is_disabled(), 'a new chart can change kind')
+    dlg.get_by_label('Kind').select_option('bar')
+    dlg.get_by_label('Layout').select_option('stacked')
+    dlg.get_by_label('Title').fill('Team & budget <2026>')
+    dlg.get_by_role('button', name='Apply').click()
+    page.wait_for_timeout(300)
+    check(canvas.locator('[data-chart="bar"]').count() == 1 and parts('bar') == 12, f'a new stacked bar chart shows the sample data ({parts("bar")})')
+    tb.get_by_role('button', name='Chart ▾').click()
+    tb.get_by_role('button', name='Line', exact=True).click()
+    dlg.wait_for(timeout=3000)
+    dlg.get_by_label('Kind').select_option('scatter')
+    check(dlg.get_by_label('X value 1').input_value() == '1', 'switching to scatter turns categories into x values')
+    dlg.get_by_role('button', name='Cancel').click()
+    page.wait_for_timeout(200)
+    check(canvas.locator('[data-chart="line"]').count() == 2, 'cancelling a new chart keeps the sample chart')
+
+    path = save(page, 'charts.pptx')
+    prs = Presentation(path)
+    charts = [[sh.chart for sh in s.shapes if sh.has_chart] for s in prs.slides]
+    c = charts[0][0]
+    cats = list(c.plots[0].categories)
+    vals = [(s.name, list(s.values)) for s in c.plots[0].series]
+    check(cats == ['North', 'East', 'West'], f'the edited categories are saved ({cats})')
+    check(vals == [('2023', [10.0, 30.0, 5.0]), ('2024', [15.0, None, 1000.0]), ('2025', [-4.0, None, None])], f'the edited values are saved ({vals})')
+    check(str(c.plots[0].series[1].format.fill.fore_color.rgb) == '2E8B57', 'the series colour from the file is kept')
+    check(c.has_title and c.chart_title.text_frame.text == 'Sales by region', 'the title formatting is kept')
+    check(c.plots[0].has_data_labels, 'data labels are saved')
+    wb = openpyxl.load_workbook(io.BytesIO(c.part.chart_workbook.xlsx_part.blob))
+    rows = list(wb.active.iter_rows(values_only=True))
+    check(rows[0] == (None, '2023', '2024', '2025') and rows[3] == ('West', 5, 1000, None), f'the embedded workbook holds the new data ({rows[:4]})')
+    pie = charts[1][0]
+    check(not pie.has_title, 'the pie title is gone')
+    line, bar, line2 = charts[2]
+    check(str(bar.chart_type).startswith('BAR_STACKED') and bar.chart_title.text_frame.text == 'Team & budget <2026>', f'the new bar chart is saved ({bar.chart_type})')
+    check([list(s.values) for s in bar.plots[0].series][0] == [4.3, 2.5, 3.5, 4.5], 'with its data')
+    check(str(line2.chart_type).startswith('LINE'), f'the cancelled new chart is saved as inserted ({line2.chart_type})')
+    check(str(charts[4][0].chart_type).startswith('RADAR'), 'the radar chart is kept')
+    z = zipfile.ZipFile(path)
+    names = z.namelist()
+    check('ppt/charts/chart1.xml' not in names and 'ppt/embeddings/Microsoft_Excel_Sheet1.xlsx' not in names, 'the replaced chart part and its workbook are not left behind')
+    ct = z.read('[Content_Types].xml').decode()
+    check(all(f'/{n}"' in ct for n in names if n.startswith('ppt/charts/chart')), 'every chart part has its content type')
+
+    open_fixture_path(page, path)
+    page.locator('.px-canvas .px-slide').wait_for(timeout=20000)
+    page.wait_for_timeout(800)
+    check(parts('bar') == 6 and parts('label') == 6, 'Pinax reads its own charts back')
+    go(2)
+    check(canvas.locator('[data-chart]').count() == 3, 'with the inserted ones')
+    errs = [e for e in page.errors if 'CSP' not in e]
+    check(not errs, f'no console errors with charts {errs[:3]}')
+    with page.expect_download(timeout=30000) as dl:
+        page.get_by_role('button', name='Download PDF').click()
+    pdf = os.path.join(OUT, 'charts_pinax.pdf')
+    dl.value.save_as(pdf)
+    check(os.path.getsize(pdf) > 5000 and open(pdf, 'rb').read(5) == b'%PDF-', 'the PDF export includes the charts')
+    ctx.close()
+    if shutil.which('soffice'):
+        r = subprocess.run(['soffice', '--headless', '--convert-to', 'pdf', '--outdir', OUT, path], capture_output=True, timeout=120)
+        check(os.path.exists(path[:-5] + '.pdf'), f'LibreOffice opens the deck with charts ({r.returncode})')
+
+
 with sync_playwright() as p:
     browser = p.chromium.launch(args=['--no-sandbox'])
     if wanted('excel-data'):
@@ -995,6 +1154,8 @@ with sync_playwright() as p:
         pinax_find(browser)
     if wanted('pinax-design'):
         pinax_design(browser)
+    if wanted('pinax-charts'):
+        pinax_charts(browser)
     browser.close()
 
 print()

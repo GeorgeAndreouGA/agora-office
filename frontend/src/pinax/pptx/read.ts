@@ -34,6 +34,7 @@ import {
 } from '../model';
 import { Pkg, REL } from './package';
 import { readTransition } from './transition';
+import { readChart } from './chart';
 import {
   type Color,
   type ColorContext,
@@ -685,7 +686,18 @@ function readGraphicFrame(gf: Element, env: Env): SlideElement | null {
     if (tbl) return readTable(tbl, env, base);
   }
   if (uri === URI.chart || uri === URI.chartex) {
-    return { ...base, type: 'frame', kind: 'chart', label: chartTitle(env, data) ?? 'Chart', preview: null };
+    const rel = uri === URI.chart ? env.deck.pkg.rel(env.owner, attr(kid(data, 'c:chart'), 'r:id')) : null;
+    const chartDoc = rel && !rel.external ? env.deck.pkg.xml(rel.target) : null;
+    let chart = null;
+    try {
+      chart = chartDoc ? readChart(chartDoc, (spPr) => {
+        const f = readFill(fillChild(spPr), env.ctx.color, env.owner);
+        return f?.kind === 'solid' ? f.color.hex : null;
+      }) : null;
+    } catch {
+      chart = null; // an unreadable chart is still kept and shown as a box
+    }
+    return { ...base, type: 'frame', kind: 'chart', label: chartTitle(env, data) ?? 'Chart', preview: null, chart, chartDoc, chartPart: chartDoc ? rel!.target : null };
   }
   if (uri === URI.diagram) return { ...base, type: 'frame', kind: 'diagram', label: 'SmartArt graphic', preview: null };
   if (uri === URI.ole) {

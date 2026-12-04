@@ -5,7 +5,8 @@
  * New content is generated as PresentationML and read back through the same reader as a file,
  * so a shape made in Pinax is modelled exactly as it will be saved.
  */
-import { type Deck, type GroupEl, type Paragraph, type ShapeEl, type Slide, type SlideElement, type TableEl, type TextBody, type Xfrm, newId } from './model';
+import { type Deck, type FrameEl, type GroupEl, type Paragraph, type ShapeEl, type Slide, type SlideElement, type TableEl, type TextBody, type Xfrm, newId } from './model';
+import type { ChartData } from './pptx/chart';
 import { type CellFrom, deleteColumn, deleteRow, insertColumn, insertRow, tableSize } from './pptx/tableEdit';
 import type { Fill, Line } from './pptx/theme';
 import { buildSlide, readFragment } from './pptx/read';
@@ -474,4 +475,22 @@ export function editTable(deck: Deck, slide: Slide, el: TableEl, edit: TableEdit
     xfrm: { ...el.xfrm, w: w || el.xfrm.w, h: h || el.xfrm.h },
     changed: { ...el.changed, xfrm: true, ...(textChanged ? { cells: true as const } : {}) },
   };
+}
+
+// ---------------------------------------------------------------- charts
+
+/** A new chart frame with PowerPoint's sample data (written as a real chart when saved). */
+export function newChart(deck: Deck, slide: Slide, data: ChartData, x: Xfrm): FrameEl | null {
+  const el = fragment(
+    deck,
+    slide,
+    `<p:graphicFrame><p:nvGraphicFramePr><p:cNvPr id="2" name="Chart"/><p:cNvGraphicFramePr/><p:nvPr/></p:nvGraphicFramePr><p:xfrm><a:off x="${Math.round(x.x)}" y="${Math.round(x.y)}"/><a:ext cx="${Math.round(x.w)}" cy="${Math.round(x.h)}"/></p:xfrm><a:graphic><a:graphicData uri="${NS.c}"><c:chart xmlns:c="${NS.c}" r:id="rIdChart"/></a:graphicData></a:graphic></p:graphicFrame>`,
+  )[0];
+  if (!el || el.type !== 'frame') return null;
+  return { ...el, kind: 'chart', label: data.title ? `Chart: ${data.title}` : 'Chart', chart: data, chartDoc: null, chartPart: null, changed: { chart: true } };
+}
+
+/** A chart with new data (and title), to be written as a new chart part on save. */
+export function withChartData(el: FrameEl, data: ChartData): FrameEl {
+  return { ...el, chart: data, label: data.title ? `Chart: ${data.title}` : 'Chart', changed: { ...el.changed, chart: true } };
 }

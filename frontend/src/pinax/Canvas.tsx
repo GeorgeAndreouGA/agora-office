@@ -27,11 +27,13 @@ interface Props {
   onSlide(next: Slide, group?: string): void;
   textApiRef: Ref<TextEditorApi | null>;
   onTextSelection(): void;
+  /** Double-click on a chart: open its data. */
+  onEditChart?(id: string): void;
 }
 
 const SNAP_PX = 6;
 
-export function Canvas({ env, slide, selection, setSelection, editing, setEditing, onSlide, textApiRef, onTextSelection }: Props) {
+export function Canvas({ env, slide, selection, setSelection, editing, setEditing, onSlide, textApiRef, onTextSelection, onEditChart }: Props) {
   const wrap = useRef<HTMLDivElement>(null);
   const [scale, setScale] = useState(0.5);
   const { w: slideW, h: slideH } = slidePx(env.deck);
@@ -212,6 +214,11 @@ export function Canvas({ env, slide, selection, setSelection, editing, setEditin
       const [r, c] = (td?.getAttribute('data-cell') ?? '0,0').split(',').map(Number);
       setSelection(new Set([id]));
       setEditing({ elId: id, cell: [r, c] });
+      return;
+    }
+    if (el.type === 'frame' && el.chart && onEditChart) {
+      setSelection(new Set([id]));
+      onEditChart(id);
       return;
     }
     if (isTextual(el)) {
