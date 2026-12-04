@@ -34,6 +34,8 @@ import {
 } from '../model';
 import { Pkg, REL } from './package';
 import { readTransition } from './transition';
+import { readChart } from './chart';
+import { readTiming } from './animation';
 import {
   type Color,
   type ColorContext,
@@ -49,7 +51,7 @@ import {
   readTheme,
   resolveColor,
 } from './theme';
-import { attr, bool, find, findAll, is, kid, kids, num, parseXml, path, serialize } from './xml';
+import { NS, attr, bool, find, findAll, is, kid, kids, num, parseXml, path, serialize } from './xml';
 
 export class DeckError extends Error {}
 
@@ -198,6 +200,8 @@ function opaqueSlide(deck: Deck, part: string, layoutPart: string): Slide | null
     elements: [],
     background: null,
     transition: { kind: 'none', dir: 'r', duration: 0.75 },
+    animations: [],
+    animEditable: false,
     hidden: false,
     notes: null,
     ctx: master.ctx,
@@ -220,12 +224,23 @@ export function buildSlide(deck: Deck, doc: Document, part: string | null, layou
     color: { theme: master.ctx.theme, clrMap: overrideMap(root, layout.ctx.color.clrMap) },
   };
   const tree = path(root, 'p:cSld', 'p:spTree');
+  const elements = readElements(tree, { deck, owner, ctx, master, layout, decorations: false });
+  // Animations name shapes by id; the model names elements by key.
+  const bySpid = new Map<string, string>();
+  for (const el of elements) {
+    const nv = el.xml?.getElementsByTagNameNS(NS.p, 'cNvPr')[0];
+    const spid = nv?.getAttribute('id');
+    if (spid && !bySpid.has(spid)) bySpid.set(spid, el.id);
+  }
+  const timing = readTiming(root, (spid) => bySpid.get(spid) ?? null);
   return {
     id: newId('s'),
     part,
     doc,
     layout: layout.part,
-    elements: readElements(tree, { deck, owner, ctx, master, layout, decorations: false }),
+    elements,
+    animations: timing.list,
+    animEditable: timing.editable,
     background: readBackground(kid(kid(root, 'p:cSld'), 'p:bg'), ctx, owner),
     transition: readTransition(root),
     hidden: attr(root, 'show') === '0' || attr(root, 'show') === 'false',
@@ -685,7 +700,18 @@ function readGraphicFrame(gf: Element, env: Env): SlideElement | null {
     if (tbl) return readTable(tbl, env, base);
   }
   if (uri === URI.chart || uri === URI.chartex) {
-    return { ...base, type: 'frame', kind: 'chart', label: chartTitle(env, data) ?? 'Chart', preview: null };
+    const rel = uri === URI.chart ? env.deck.pkg.rel(env.owner, attr(kid(data, 'c:chart'), 'r:id')) : null;
+    const chartDoc = rel && !rel.external ? env.deck.pkg.xml(rel.target) : null;
+    let chart = null;
+    try {
+      chart = chartDoc ? readChart(chartDoc, (spPr) => {
+        const f = readFill(fillChild(spPr), env.ctx.color, env.owner);
+        return f?.kind === 'solid' ? f.color.hex : null;
+      }) : null;
+    } catch {
+      chart = null; // an unreadable chart is still kept and shown as a box
+    }
+    return { ...base, type: 'frame', kind: 'chart', label: chartTitle(env, data) ?? 'Chart', preview: null, chart, chartDoc, chartPart: chartDoc ? rel!.target : null };
   }
   if (uri === URI.diagram) return { ...base, type: 'frame', kind: 'diagram', label: 'SmartArt graphic', preview: null };
   if (uri === URI.ole) {

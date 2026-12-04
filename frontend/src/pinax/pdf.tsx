@@ -112,6 +112,10 @@ async function paintElement(job: Job, pg: PdfPage, el: SlideElement, xfrm: Xfrm,
       await paintPicture(job, pg, el, b, xfrm);
     } else if (el.type === 'table') {
       if (dom) await paintTable(job, pg, dom, b);
+    } else if (el.type === 'frame' && el.chart && dom?.querySelector('svg.px-chart')) {
+      const png = await svgToPng(dom.querySelector('svg.px-chart') as SVGSVGElement, 3);
+      const img = png ? await job.builder.image(`chart-${el.id}`, png, 'image/png') : null;
+      if (img) pg.imageInBox(img, b.x, b.y, b.w, b.h);
     } else if (el.type === 'frame') {
       const bytes = el.preview ? job.media.bytes(el.preview) : null;
       const mime = el.preview ? job.media.mimeOf(el.preview) : null;
@@ -397,5 +401,34 @@ function drawWord(
       return placed;
     });
     pg.glyphs(l.font, { size, hScale: fit, fill: color.rgb, fillAlpha: color.alpha * opacity }, glyphs);
+  }
+}
+
+/** A drawn chart as PNG bytes, at `scale` times its size on the slide (for the PDF). */
+async function svgToPng(svg: SVGSVGElement, scale: number): Promise<Uint8Array | null> {
+  try {
+    const w = Number(svg.getAttribute('width')) || 1;
+    const h = Number(svg.getAttribute('height')) || 1;
+    const clone = svg.cloneNode(true) as SVGSVGElement;
+    clone.setAttribute('xmlns', 'http://www.w3.org/2000/svg');
+    const url = URL.createObjectURL(new Blob([new XMLSerializer().serializeToString(clone)], { type: 'image/svg+xml' }));
+    try {
+      const img = new Image();
+      img.src = url;
+      await img.decode();
+      const canvas = document.createElement('canvas');
+      canvas.width = Math.ceil(w * scale);
+      canvas.height = Math.ceil(h * scale);
+      const g = canvas.getContext('2d');
+      if (!g) return null;
+      g.scale(scale, scale);
+      g.drawImage(img, 0, 0, w, h);
+      const blob = await new Promise<Blob | null>((r) => canvas.toBlob(r, 'image/png'));
+      return blob ? new Uint8Array(await blob.arrayBuffer()) : null;
+    } finally {
+      URL.revokeObjectURL(url);
+    }
+  } catch {
+    return null;
   }
 }

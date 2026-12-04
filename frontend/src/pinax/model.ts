@@ -10,6 +10,8 @@
 import type { Color, ColorContext, Fill, Line, Theme } from './pptx/theme';
 import type { Pkg } from './pptx/package';
 import type { Transition } from './pptx/transition';
+import type { ChartData } from './pptx/chart';
+import type { Anim } from './pptx/animation';
 
 export const EMU_PER_PX = 9525; // 96 dpi
 export const EMU_PER_PT = 12700;
@@ -136,6 +138,8 @@ export interface Changes {
   fill?: true;
   line?: true;
   cells?: true;
+  /** A chart's data or title was edited (or the chart is new). */
+  chart?: true;
 }
 
 interface ElementBase {
@@ -209,6 +213,11 @@ export interface FrameEl extends ElementBase {
   label: string;
   /** A saved picture of the content, when the file has one. */
   preview: string | null;
+  /** Charts Pinax can draw: their data. */
+  chart?: ChartData | null;
+  /** The chart part as read from the file (null for a chart made in Pinax). */
+  chartDoc?: Document | null;
+  chartPart?: string | null;
 }
 
 export type SlideElement = ShapeEl | PictureEl | GroupEl | TableEl | FrameEl;
@@ -234,6 +243,11 @@ export interface Slide {
   /** How the slide enters in a slideshow. */
   transition: Transition;
   transitionChanged?: true;
+  /** Entrance animations, in play order. */
+  animations: Anim[];
+  /** False when the file's animations are more than Pinax edits: they are kept as they are. */
+  animEditable: boolean;
+  animationsChanged?: true;
   hidden: boolean;
   /** Speaker notes as plain paragraphs; null when the slide has none. */
   notes: string[] | null;

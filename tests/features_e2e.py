@@ -6,7 +6,7 @@ Run with the app served at BASE (same as tests/e2e.py), after tests/make_feature
   python3 tests/features_e2e.py http://127.0.0.1:8090/something/ [section ...]
 
 Sections: excel-data (sort, filter, find & replace), excel-rules (conditional formatting and
-data validation), excel-links (hyperlinks and notes), word-find (Find & Replace and Word Count in Papyros), pinax-arrange (align, rotate, group), pinax-tables (insert table, rows and columns), pinax-find (Find & Replace in Pinax), pinax-design (backgrounds and transitions). With no section names, all run.
+data validation), excel-links (hyperlinks and notes), word-find (Find & Replace and Word Count in Papyros), pinax-arrange (align, rotate, group), pinax-tables (insert table, rows and columns), pinax-find (Find & Replace in Pinax), pinax-design (backgrounds and transitions), pinax-charts (show, insert and edit charts), pinax-animations (entrance effects and playing them). With no section names, all run.
 Each saved file is re-read with openpyxl / python-docx / python-pptx, so what is checked is what
 Office will open, not just what the editor shows.
 """
@@ -977,6 +977,351 @@ def pinax_design(browser):
         check(os.path.exists(path[:-5] + '.pdf'), f'LibreOffice opens the deck with backgrounds and transitions ({r.returncode})')
 
 
+def pinax_charts(browser):
+    """Charts from PowerPoint shown, edited and inserted, saved with real chart parts and workbooks."""
+    print('--- PowerPoint: charts ---')
+    from pptx import Presentation
+    import io
+    import openpyxl
+    ctx, page = new_page(browser)
+    open_fixture(page, 'features_charts.pptx')
+    page.locator('.hdr__app', has_text='Pinax').wait_for(timeout=20000)
+    page.locator('.px-canvas .px-slide').wait_for(timeout=20000)
+    page.wait_for_timeout(800)
+    tb = page.locator('.px-toolbar')
+    thumbs = page.locator('.px-thumb__btn')
+    canvas = page.locator('.px-canvas')
+    dlg = page.locator('dialog.px-chart-editor')
+
+    def parts(name):
+        return canvas.locator(f'svg.px-chart [data-part="{name}"]').count()
+
+    def go(i):
+        thumbs.nth(i).click()
+        page.wait_for_timeout(300)
+
+    # Shown as in the file.
+    check(canvas.locator('[data-chart="column"]').count() == 1 and parts('bar') == 6, f'a column chart is drawn with a bar per value ({parts("bar")})')
+    check(canvas.locator('svg.px-chart [data-part="title"]').text_content() == 'Sales by region', 'the chart title shows')
+    green = canvas.locator('svg.px-chart [data-part="bar"]').nth(1).get_attribute('fill')
+    check(green and green.upper() == '#2E8B57', f"a series colour set in the file is used ({green})")
+    go(1)
+    check(parts('slice') == 3, 'a pie shows a slice per value')
+    go(2)
+    check(parts('line') == 1 and parts('marker') == 3 and parts('label') == 3, f'a line with an empty cell skips it, with markers and labels ({parts("marker")}, {parts("label")})')
+    go(3)
+    check(parts('point') == 4, 'a scatter chart shows its points')
+    go(4)
+    check(canvas.locator('svg.px-chart').count() == 0 and canvas.get_by_text('not editable here').count() == 1, 'a radar chart is kept, marked as not editable')
+    canvas.locator('.px-slide [data-top]').last.click()
+    page.wait_for_timeout(200)
+    check(tb.get_by_role('button', name='Edit data').is_disabled(), 'Edit data is off for a chart Pinax cannot draw')
+
+    # Edit data of a chart from the file: double-click it.
+    go(0)
+    canvas.locator('[data-chart="column"]').dblclick()
+    dlg.wait_for(timeout=3000)
+    check(dlg.get_by_label('Kind').is_disabled(), "a chart from the file keeps its kind")
+    check(dlg.get_by_label('2023, South').input_value() == '20', 'the editor shows the values')
+    dlg.get_by_label('2023, South').fill('22')
+    dlg.get_by_role('button', name='Add category').click()
+    dlg.get_by_label('Category 4 name').fill('West')
+    dlg.get_by_label('2023, West').fill('5')
+    dlg.get_by_label('2024, West').fill('1,000')
+    dlg.get_by_label('2024, East').fill('abc')
+    check('is-bad' in (dlg.get_by_label('2024, East').get_attribute('class') or ''), 'a cell that is not a number is marked')
+    dlg.get_by_role('button', name='Apply').click()
+    check('not numbers' in dlg.locator('[role=alert]').inner_text(), 'Apply refuses text in a number cell')
+    dlg.get_by_label('2024, East').fill('')
+    dlg.get_by_role('button', name='Add series').click()
+    dlg.get_by_label('Series 3 name').fill('2025')
+    dlg.get_by_label('2025, North').fill('-4')
+    dlg.get_by_role('button', name='Remove row 2').click()
+    dlg.get_by_label('Data labels').check()
+    dlg.get_by_role('button', name='Apply').click()
+    page.wait_for_timeout(300)
+    check(not dlg.is_visible(), 'Apply closes the editor')
+    # North, East, West x 3 series, less the emptied East 2024 and the empty East/West of 2025.
+    check(parts('bar') == 6 and parts('label') == 6, f'the chart redraws with the new data ({parts("bar")} bars, {parts("label")} labels)')
+    page.keyboard.press('Control+z')
+    page.wait_for_timeout(300)
+    check(parts('bar') == 6 and parts('label') == 0, f'undo brings the old data back ({parts("bar")}, {parts("label")})')
+    page.keyboard.press('Control+y')
+    page.wait_for_timeout(300)
+    check(parts('label') == 6, 'redo applies it again')
+
+    # Cancel leaves the chart alone.
+    canvas.locator('[data-chart="column"]').dblclick()
+    dlg.wait_for(timeout=3000)
+    dlg.get_by_label('Title').fill('Changed')
+    page.keyboard.press('Escape')
+    page.wait_for_timeout(200)
+    check(not dlg.is_visible() and canvas.locator('svg.px-chart [data-part="title"]').text_content() == 'Sales by region', 'Escape cancels the edit')
+
+    # A pie holds one series.
+    go(1)
+    canvas.locator('[data-chart="pie"]').dblclick()
+    dlg.wait_for(timeout=3000)
+    check(dlg.get_by_role('button', name='Add series').is_disabled(), 'a pie takes one series')
+    check(dlg.locator('[aria-label="Remove series Budget"]').is_disabled(), 'the last series cannot be removed')
+    dlg.get_by_label('Title').fill('')
+    dlg.get_by_role('button', name='Apply').click()
+    page.wait_for_timeout(300)
+    check(canvas.locator('svg.px-chart [data-part="title"]').count() == 0, "clearing the title removes it")
+
+    # Insert a new chart, change its kind, and edit it.
+    go(2)
+    tb.get_by_role('button', name='Chart ▾').click()
+    tb.get_by_role('button', name='Column', exact=True).click()
+    dlg.wait_for(timeout=3000)
+    check(not dlg.get_by_label('Kind').is_disabled(), 'a new chart can change kind')
+    dlg.get_by_label('Kind').select_option('bar')
+    dlg.get_by_label('Layout').select_option('stacked')
+    dlg.get_by_label('Title').fill('Team & budget <2026>')
+    dlg.get_by_role('button', name='Apply').click()
+    page.wait_for_timeout(300)
+    check(canvas.locator('[data-chart="bar"]').count() == 1 and parts('bar') == 12, f'a new stacked bar chart shows the sample data ({parts("bar")})')
+    tb.get_by_role('button', name='Chart ▾').click()
+    tb.get_by_role('button', name='Line', exact=True).click()
+    dlg.wait_for(timeout=3000)
+    dlg.get_by_label('Kind').select_option('scatter')
+    check(dlg.get_by_label('X value 1').input_value() == '1', 'switching to scatter turns categories into x values')
+    dlg.get_by_role('button', name='Cancel').click()
+    page.wait_for_timeout(200)
+    check(canvas.locator('[data-chart="line"]').count() == 2, 'cancelling a new chart keeps the sample chart')
+
+    path = save(page, 'charts.pptx')
+    prs = Presentation(path)
+    charts = [[sh.chart for sh in s.shapes if sh.has_chart] for s in prs.slides]
+    c = charts[0][0]
+    cats = list(c.plots[0].categories)
+    vals = [(s.name, list(s.values)) for s in c.plots[0].series]
+    check(cats == ['North', 'East', 'West'], f'the edited categories are saved ({cats})')
+    check(vals == [('2023', [10.0, 30.0, 5.0]), ('2024', [15.0, None, 1000.0]), ('2025', [-4.0, None, None])], f'the edited values are saved ({vals})')
+    check(str(c.plots[0].series[1].format.fill.fore_color.rgb) == '2E8B57', 'the series colour from the file is kept')
+    check(c.has_title and c.chart_title.text_frame.text == 'Sales by region', 'the title formatting is kept')
+    check(c.plots[0].has_data_labels, 'data labels are saved')
+    wb = openpyxl.load_workbook(io.BytesIO(c.part.chart_workbook.xlsx_part.blob))
+    rows = list(wb.active.iter_rows(values_only=True))
+    check(rows[0] == (None, '2023', '2024', '2025') and rows[3] == ('West', 5, 1000, None), f'the embedded workbook holds the new data ({rows[:4]})')
+    pie = charts[1][0]
+    check(not pie.has_title, 'the pie title is gone')
+    line, bar, line2 = charts[2]
+    check(str(bar.chart_type).startswith('BAR_STACKED') and bar.chart_title.text_frame.text == 'Team & budget <2026>', f'the new bar chart is saved ({bar.chart_type})')
+    check([list(s.values) for s in bar.plots[0].series][0] == [4.3, 2.5, 3.5, 4.5], 'with its data')
+    check(str(line2.chart_type).startswith('LINE'), f'the cancelled new chart is saved as inserted ({line2.chart_type})')
+    check(str(charts[4][0].chart_type).startswith('RADAR'), 'the radar chart is kept')
+    z = zipfile.ZipFile(path)
+    names = z.namelist()
+    check('ppt/charts/chart1.xml' not in names and 'ppt/embeddings/Microsoft_Excel_Sheet1.xlsx' not in names, 'the replaced chart part and its workbook are not left behind')
+    ct = z.read('[Content_Types].xml').decode()
+    check(all(f'/{n}"' in ct for n in names if n.startswith('ppt/charts/chart')), 'every chart part has its content type')
+
+    open_fixture_path(page, path)
+    page.locator('.px-canvas .px-slide').wait_for(timeout=20000)
+    page.wait_for_timeout(800)
+    check(parts('bar') == 6 and parts('label') == 6, 'Pinax reads its own charts back')
+    go(2)
+    check(canvas.locator('[data-chart]').count() == 3, 'with the inserted ones')
+    errs = [e for e in page.errors if 'CSP' not in e]
+    check(not errs, f'no console errors with charts {errs[:3]}')
+    with page.expect_download(timeout=30000) as dl:
+        page.get_by_role('button', name='Download PDF').click()
+    pdf = os.path.join(OUT, 'charts_pinax.pdf')
+    dl.value.save_as(pdf)
+    check(os.path.getsize(pdf) > 5000 and open(pdf, 'rb').read(5) == b'%PDF-', 'the PDF export includes the charts')
+    ctx.close()
+    if shutil.which('soffice'):
+        r = subprocess.run(['soffice', '--headless', '--convert-to', 'pdf', '--outdir', OUT, path], capture_output=True, timeout=120)
+        check(os.path.exists(path[:-5] + '.pdf'), f'LibreOffice opens the deck with charts ({r.returncode})')
+
+
+def pinax_animations(browser):
+    """Entrance animations read from PowerPoint, edited, played click by click, and saved."""
+    print('--- PowerPoint: animations ---')
+    ctx, page = new_page(browser)
+    open_fixture(page, 'features_animations.pptx')
+    page.locator('.hdr__app', has_text='Pinax').wait_for(timeout=20000)
+    page.locator('.px-canvas .px-slide').wait_for(timeout=20000)
+    page.wait_for_timeout(800)
+    tb = page.locator('.px-toolbar')
+    thumbs = page.locator('.px-thumb__btn')
+    canvas = page.locator('.px-canvas')
+
+    def badges():
+        return canvas.locator('[data-anim-badge]').evaluate_all('es => es.map(e => e.textContent)')
+
+    def pick(text):
+        canvas.locator('.px-slide [data-top]', has_text=text).first.click()
+        page.wait_for_timeout(150)
+
+    def anim_menu():
+        return tb.locator('button[aria-haspopup="menu"]', has_text='Animation:').first
+
+    def options():
+        return tb.locator('button[aria-haspopup="menu"]', has_text='Animation options').first
+
+    def choose(menu, label):
+        menu.click()
+        tb.get_by_role('menuitemradio', name=label, exact=True).click()
+        page.wait_for_timeout(200)
+
+    def checked(menu, label):
+        menu.click()
+        on = tb.get_by_role('menuitemradio', name=label, exact=True).get_attribute('aria-checked') == 'true'
+        menu.click()
+        return on
+
+    def go(i):
+        thumbs.nth(i).click()
+        page.wait_for_timeout(300)
+
+    check(badges() == ['1', '1', '2'], f'animation numbers show beside the objects ({badges()})')
+    check(anim_menu().is_disabled(), 'the animation menu needs one selected object')
+    pick('Alpha')
+    check('Animation: Fade' in anim_menu().inner_text(), 'a Fade from PowerPoint is read')
+    pick('Beta')
+    check('Animation: Fly In' in anim_menu().inner_text() and checked(options(), 'From left') and checked(options(), 'After previous'), 'Fly In from the left, after the previous, is read')
+    pick('Gamma')
+    check('Animation: Wipe' in anim_menu().inner_text() and checked(options(), 'From top'), 'Wipe from the top is read')
+
+    # The slideshow plays them click by click.
+    page.keyboard.press('Escape')
+    go(0)
+    page.keyboard.press('F5')
+    page.locator('.px-show').wait_for(timeout=5000)
+    page.wait_for_timeout(300)
+    cur = page.locator('.px-show__layer--cur')
+
+    def vis():
+        return ''.join(cur.locator('[data-top]').evaluate_all("es => es.map(e => getComputedStyle(e).visibility === 'visible' ? 'v' : 'h')"))
+
+    check(cur.get_attribute('data-steps') == '2' and vis() == 'vhhh', f'animated objects wait for their click ({vis()})')
+    page.keyboard.press('ArrowRight')
+    page.wait_for_timeout(80)
+    running = page.evaluate("document.querySelectorAll('.px-show__layer--cur [data-top]')[2].getAnimations().length")
+    check(vis() == 'vvvh' and running == 1, f'a click plays the fade and the fly in after it ({vis()}, {running})')
+    page.wait_for_timeout(1300)
+    check(page.evaluate("document.getAnimations().length") == 0, 'the effects finish')
+    page.keyboard.press('ArrowRight')
+    page.wait_for_timeout(80)
+    check(vis() == 'vvvv' and cur.get_attribute('data-step') == '2', 'the next click plays the wipe')
+    page.keyboard.press('ArrowLeft')
+    page.wait_for_timeout(80)
+    check(vis() == 'vvvh', 'going back undoes the last click')
+    page.keyboard.press('ArrowRight')
+    page.keyboard.press('ArrowRight')
+    page.wait_for_timeout(300)
+    check(page.locator('.px-show__layer--cur').get_attribute('data-step') == '0', 'after the last effect, the next slide comes')
+    page.keyboard.press('ArrowLeft')
+    page.wait_for_timeout(300)
+    check(vis() == 'vvvv', 'going back to a slide shows it fully built')
+    page.keyboard.press('Escape')
+    page.wait_for_timeout(300)
+
+    # Edit them.
+    go(0)
+    pick('Gamma')
+    choose(anim_menu(), 'Zoom')
+    choose(options(), 'With previous')
+    check(badges() == ['1', '1', '1'], f'With previous joins the click before ({badges()})')
+    choose(options(), 'Slow (2 s)')
+    options().click()
+    tb.get_by_role('button', name='Move earlier').click()
+    page.wait_for_timeout(200)
+    pick('Animated')
+    choose(anim_menu(), 'Appear')
+    check(badges() == ['1', '1', '1', '2'], f'a new effect is added on its own click ({badges()})')
+    page.keyboard.press('Control+z')
+    page.wait_for_timeout(200)
+    check(badges() == ['1', '1', '1'], 'undo removes it')
+    page.keyboard.press('Control+y')
+    page.wait_for_timeout(200)
+    pick('Alpha')
+    choose(anim_menu(), 'None')
+    check(len(badges()) == 3, f'None removes an effect ({badges()})')
+    pick('Gamma')
+    choose(options(), 'On click')
+    check(badges() == ['1', '1', '2'], f'the numbers follow the new order ({badges()})')
+
+    # A slide with effects Pinax cannot edit keeps them.
+    go(1)
+    pick('Pulse')
+    check(anim_menu().is_disabled() and "can't edit" in (anim_menu().get_attribute('title') or ''), 'animations Pinax cannot edit are locked, with a reason')
+    pick('Fades')
+    page.keyboard.press('Delete')
+    page.wait_for_timeout(200)
+
+    # A slide that starts with an effect plays it as the slide appears.
+    go(2)
+    pick('One')
+    choose(anim_menu(), 'Fly In')
+    choose(options(), 'From right')
+    choose(options(), 'After previous')
+    check(badges() == ['0'], f'an effect that does not wait for a click is number 0 ({badges()})')
+    page.keyboard.press('Shift+F5')
+    page.locator('.px-show').wait_for(timeout=5000)
+    page.wait_for_timeout(100)
+    check(page.locator('.px-show__layer--cur').get_attribute('data-step') == '1', 'it plays without a click')
+    page.keyboard.press('Escape')
+    page.wait_for_timeout(300)
+
+    # Duplicating a slide keeps its animations; deleting an animated object drops its effect.
+    thumbs.nth(0).hover()
+    page.get_by_role('button', name='Duplicate slide 1').click()
+    page.wait_for_timeout(300)
+    check(len(badges()) == 3, f'a duplicated slide keeps its animations ({badges()})')
+    pick('Beta')
+    page.keyboard.press('Delete')
+    page.wait_for_timeout(200)
+    check(len(badges()) == 2, 'deleting an animated object removes its number')
+
+    path = save(page, 'animations.pptx')
+    z = zipfile.ZipFile(path)
+    from pptx import Presentation
+    prs = Presentation(path)
+    # In show order (a duplicate gets a new part name; python-pptx renames parts as it loads, so read the zip).
+    rels = dict(re.findall(r'Id="(rId\d+)"[^>]*Target="(slides/[^"]+)"', z.read('ppt/_rels/presentation.xml.rels').decode()))
+    rels.update({k: v for v, k in re.findall(r'Target="(slides/[^"]+)"[^>]*Id="(rId\d+)"', z.read('ppt/_rels/presentation.xml.rels').decode())})
+    order = re.findall(r'<p:sldId [^>]*r:id="(rId\d+)"', z.read('ppt/presentation.xml').decode())
+    x = {i + 1: z.read('ppt/' + rels[r]).decode() for i, r in enumerate(order)}
+    ids = [{sh.text_frame.text if sh.has_text_frame else '': str(sh.shape_id) for sh in s.shapes} for s in prs.slides]
+    s1 = x[1]
+    check('presetID="53"' in s1 and 'presetID="2" presetClass="entr" presetSubtype="8"' in s1, 'Zoom and Fly In are saved with their presets')
+    check(f'spid="{ids[0]["Alpha"]}"' not in s1.split('<p:timing')[1], 'a removed effect is gone from the timing')
+    check('dur="2000"' in s1, 'the slow speed is saved')
+    gamma, beta = s1.find(f'<p:spTgt spid="{ids[0]["Gamma"]}"'), s1.find(f'<p:spTgt spid="{ids[0]["Beta"]}"')
+    check(0 < gamma < beta, 'Move earlier changes the order')
+    check(s1.count('nodeType="clickEffect"') == 2 and s1.count('nodeType="afterEffect"') == 1, 'how each effect starts is saved')
+    s2 = x[2]
+    check(f'spid="{ids[0]["Beta"]}"' not in s2.split('<p:timing')[1] and 'presetID="53"' in s2, 'the duplicate keeps its effects, less the one of its deleted object')
+    s3 = x[3]
+    check('presetClass="emph"' in s3 and 'Fades' not in s3, 'the kept emphasis effect stays; the deleted object is gone')
+    kept_ids = {m for m in re.findall(r'<p:cNvPr id="(\d+)"', s3)}
+    check(set(re.findall(r'spid="(\d+)"', s3)) <= kept_ids, 'kept timing names only shapes that are still there')
+    s4 = x[4]
+    check('evt="onBegin"' in s4 and 'presetSubtype="2"' in s4, 'an effect that starts with the slide is saved, from the right')
+    for i, xml in x.items():
+        if '<p:timing' in xml:
+            check(xml.index('<p:timing') > xml.index('<p:clrMapOvr'), f'slide {i}: the timing comes after the colour mapping')
+            spids = set(re.findall(r'spid="(\d+)"', xml))
+            all_ids = set(re.findall(r'<p:cNvPr id="(\d+)"', xml))
+            check(spids <= all_ids, f'slide {i}: every animated shape exists ({spids - all_ids})')
+
+    open_fixture_path(page, path)
+    page.locator('.px-canvas .px-slide').wait_for(timeout=20000)
+    page.wait_for_timeout(600)
+    check(len(badges()) == 3, f'Pinax reads its own animations back ({badges()})')
+    pick('Gamma')
+    check('Animation: Zoom' in anim_menu().inner_text(), 'with their effects')
+    errs = [e for e in page.errors if 'CSP' not in e]
+    check(not errs, f'no console errors with animations {errs[:3]}')
+    ctx.close()
+    if shutil.which('soffice'):
+        r = subprocess.run(['soffice', '--headless', '--convert-to', 'pdf', '--outdir', OUT, path], capture_output=True, timeout=120)
+        check(os.path.exists(path[:-5] + '.pdf'), f'LibreOffice opens the deck with animations ({r.returncode})')
+
+
 with sync_playwright() as p:
     browser = p.chromium.launch(args=['--no-sandbox'])
     if wanted('excel-data'):
@@ -995,6 +1340,10 @@ with sync_playwright() as p:
         pinax_find(browser)
     if wanted('pinax-design'):
         pinax_design(browser)
+    if wanted('pinax-charts'):
+        pinax_charts(browser)
+    if wanted('pinax-animations'):
+        pinax_animations(browser)
     browser.close()
 
 print()

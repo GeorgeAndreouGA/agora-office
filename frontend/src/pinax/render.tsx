@@ -4,6 +4,7 @@
  * (1 px = 9525 EMU); callers scale the whole slide with a transform.
  */
 import { useId, type CSSProperties, type ReactNode } from 'react';
+import { ChartSvg, type ChartPalette } from './ChartView';
 import type { FontRegistry } from './fonts';
 import type { MediaStore } from './media';
 import {
@@ -483,11 +484,20 @@ function TableView({ el, env, top }: { el: TableEl; env: RenderEnv; top?: boolea
 
 // ---------------------------------------------------------------- charts, SmartArt, objects
 
+/** The chart colours and font of a deck: its first theme's accents and body font. */
+export function chartPalette(env: RenderEnv): ChartPalette {
+  const theme = [...env.deck.masters.values()][0]?.ctx.theme;
+  const accents = [1, 2, 3, 4, 5, 6].map((i) => theme?.colors[`accent${i}`] ?? ['4472C4', 'ED7D31', 'A5A5A5', 'FFC000', '5B9BD5', '70AD47'][i - 1]);
+  return { accents, text: '#595959', font: env.fonts.css(theme?.minorFont ?? 'Calibri') };
+}
+
 function FrameView({ el, env, top }: { el: FrameEl; env: RenderEnv; top?: boolean }) {
   const url = env.media.url(el.preview);
   return (
-    <div className="px-el px-frame" data-el={el.id} data-top={top ? el.id : undefined} style={boxStyle(el.xfrm, env)}>
-      {url ? (
+    <div className="px-el px-frame" data-el={el.id} data-top={top ? el.id : undefined} data-chart={el.chart ? el.chart.kind : undefined} style={boxStyle(el.xfrm, env)}>
+      {el.chart ? (
+        <ChartSvg data={el.chart} width={emuToPx(el.xfrm.w)} height={emuToPx(el.xfrm.h)} pal={chartPalette(env)} />
+      ) : url ? (
         <img src={url} alt="" draggable={false} style={{ width: '100%', height: '100%', objectFit: 'fill' }} />
       ) : (
         <div className="px-frame__ph" data-kind={el.kind}>
