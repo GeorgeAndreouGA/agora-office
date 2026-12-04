@@ -77,3 +77,33 @@
     break-after: auto;
   }
 }
+
+/* Find and Replace sits below the editor's menu bar and toolbar, so they stay usable. */
+.papyros .find-replace {
+  top: 128px;
+}
+
+/* ---------- Word Count (WordCountDialog.tsx) ---------- */
+.word-count {
+  margin: 8px 0;
+  display: grid;
+  gap: 4px;
+  min-width: 260px;
+}
+.word-count__row {
+  display: flex;
+  justify-content: space-between;
+  gap: 24px;
+}
+.word-count__row dt {
+  color: #5c5248;
+}
+.word-count__row dd {
+  margin: 0;
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+}
+.word-count__note {
+  font-size: 12px;
+  color: #5c5248;
+}

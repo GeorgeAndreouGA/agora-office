@@ -1,0 +1,255 @@
+"""
+Fixtures for tests/features_e2e.py (Office feature parity checks), built with openpyxl.
+
+  python3 tests/make_feature_fixtures.py
+"""
+import os
+from openpyxl import Workbook
+from openpyxl.worksheet.filters import CustomFilter, CustomFilters, FilterColumn, Filters
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+FIX = os.path.join(HERE, 'fixtures')
+os.makedirs(FIX, exist_ok=True)
+
+
+def filters_workbook():
+    wb = Workbook()
+    ws = wb.active
+    ws.title = 'Cities'
+    rows = [
+        ('City', 'Qty', 'Region'),
+        ('Athens', 12, 'Attica'),
+        ('Sparta', 3, 'Laconia'),
+        ('Thebes', 7, 'Boeotia'),
+        ('Corinth', 9, 'Corinthia'),
+        ('Argos', 1, 'Argolis'),
+        ('Delphi', 15, 'Phocis'),
+    ]
+    for r in rows:
+        ws.append(r)
+    # Value filter on City (Athens, Sparta, Delphi) AND custom filter Qty > 2.
+    ws.auto_filter.ref = 'A1:C7'
+    ws.auto_filter.filterColumn.append(FilterColumn(colId=0, filters=Filters(filter=['Athens', 'Sparta', 'Delphi'])))
+    ws.auto_filter.filterColumn.append(FilterColumn(colId=1, customFilters=CustomFilters(customFilter=[CustomFilter(operator='greaterThan', val='2')])))
+    # As Excel saves it: the rows the filter hides are hidden.
+    for r in (4, 5, 6):  # Thebes, Corinth, Argos
+        ws.row_dimensions[r].hidden = True
+    # A row hidden by hand, outside the filter range: must stay hidden.
+    ws['A10'] = 'hidden by hand'
+    ws.row_dimensions[10].hidden = True
+
+    # A sheet to sort, with no filter.
+    s = wb.create_sheet('Sort')
+    s.append(('Name', 'Score'))
+    for name, score in [('Kappa', 30), ('Alpha', 10), ('Omega', 20), ('Beta', 40)]:
+        s.append((name, score))
+
+    # A filter whose criteria column lies outside its own range (malformed by hand edits): ignored, file still opens.
+    e = wb.create_sheet('Odd')
+    e.append(('x', 'y'))
+    e.append((1, 2))
+    e.auto_filter.ref = 'A1:B2'
+    e.auto_filter.filterColumn.append(FilterColumn(colId=7, filters=Filters(filter=['nope'])))
+    wb.save(os.path.join(FIX, 'features_filter.xlsx'))
+
+
+def cf_dv_workbook():
+    from openpyxl.formatting.rule import CellIsRule, ColorScaleRule, DataBarRule, FormulaRule, IconSetRule, Rule
+    from openpyxl.styles import Font, PatternFill
+    from openpyxl.styles.differential import DifferentialStyle
+    from openpyxl.worksheet.datavalidation import DataValidation
+    import datetime
+
+    wb = Workbook()
+    ws = wb.active
+    ws.title = 'Rules'
+    ws.append(('Score', 'Scale', 'Bar', 'Icon', 'Text', 'Dup', 'Formula'))
+    for a, t, d in [(5, 'apple pie', 'x'), (55, 'banana', 'y'), (95, 'cherry', 'x'), (35, 'apple', 'z'), (75, 'date', 'y')]:
+        ws.append((a, a, a, a, t, d, a))
+    red = PatternFill(start_color='FFC7CE', end_color='FFC7CE', fill_type='solid')
+    green_font = Font(color='006100', bold=True)
+    # 1. cellIs greaterThan a number, with a fill.
+    ws.conditional_formatting.add('A2:A6', CellIsRule(operator='greaterThan', formula=['50'], fill=red))
+    # 2. cellIs between, font only.
+    ws.conditional_formatting.add('A2:A6', CellIsRule(operator='between', formula=['30', '60'], font=green_font))
+    # 3. 3-colour scale.
+    ws.conditional_formatting.add('B2:B6', ColorScaleRule(start_type='min', start_color='F8696B', mid_type='percentile', mid_value=50, mid_color='FFEB84', end_type='max', end_color='63BE7B'))
+    # 4. data bar.
+    ws.conditional_formatting.add('C2:C6', DataBarRule(start_type='min', end_type='max', color='638EC6', showValue=True))
+    # 5. icon set 3 arrows, percent thresholds.
+    ws.conditional_formatting.add('D2:D6', IconSetRule('3Arrows', 'percent', [0, 33, 67]))
+    # 6. text contains.
+    ws.conditional_formatting.add('E2:E6', Rule(type='containsText', operator='containsText', text='apple', dxf=DifferentialStyle(fill=red), formula=['NOT(ISERROR(SEARCH("apple",E2)))']))
+    # 7. duplicates.
+    ws.conditional_formatting.add('F2:F6', Rule(type='duplicateValues', dxf=DifferentialStyle(font=Font(italic=True))))
+    # 8. expression.
+    ws.conditional_formatting.add('G2:G6', FormulaRule(formula=['MOD(G2,2)=1'], font=Font(strike=True)))
+    # 9. stdDev rule: not editable in Abakion, must be kept verbatim.
+    ws.conditional_formatting.add('A2:A6', Rule(type='aboveAverage', aboveAverage=True, stdDev=1, dxf=DifferentialStyle(font=Font(color='9C0006'))))
+
+    v = wb.create_sheet('Inputs')
+    v.append(('Fruit', 'Qty', 'Ratio', 'When', 'Code', 'Ref', 'Free', 'Time'))
+    v.append(('Fig', 3, 0.5, datetime.date(2024, 5, 1), 'AB', 'x', 'y', 0.5))
+    v['J1'] = 'From'; v['J2'] = 'red'; v['J3'] = 'green'; v['J4'] = 'blue'
+    dv = DataValidation(type='list', formula1='"Fig,Olive,Grape"', allow_blank=True, showErrorMessage=True, errorTitle='Bad fruit', error='Pick from the list', promptTitle='Fruit', prompt='Choose one', showInputMessage=True)
+    dv.add('A2:A100'); v.add_data_validation(dv)
+    dv = DataValidation(type='whole', operator='between', formula1='1', formula2='10', errorStyle='warning', showErrorMessage=True)
+    dv.add('B2:B100'); v.add_data_validation(dv)
+    dv = DataValidation(type='decimal', operator='lessThan', formula1='1')
+    dv.add('C2:C100'); v.add_data_validation(dv)
+    dv = DataValidation(type='date', operator='greaterThanOrEqual', formula1='45292')  # 2024-01-01
+    dv.add('D2:D100'); v.add_data_validation(dv)
+    dv = DataValidation(type='textLength', operator='equal', formula1='2', showErrorMessage=True, error='Two letters only')
+    dv.add('E2:E100'); v.add_data_validation(dv)
+    dv = DataValidation(type='list', formula1='$J$2:$J$4', showDropDown=True)  # showDropDown=1 hides the arrow
+    dv.add('F2:F10'); dv.add('F20:F30'); v.add_data_validation(dv)
+    dv = DataValidation(type='custom', formula1='ISNUMBER(SEARCH("y",G2))')
+    dv.add('G2:G10'); v.add_data_validation(dv)
+    dv = DataValidation(type='time', operator='between', formula1='0.25', formula2='0.75')  # kept verbatim
+    dv.add('H2:H10'); v.add_data_validation(dv)
+    dv = DataValidation(type='whole', operator='greaterThan', formula1='Qty_Min')  # a defined name, not a number
+    dv.add('B200'); v.add_data_validation(dv)
+    wb.save(os.path.join(FIX, 'features_cf_dv.xlsx'))
+
+
+def links_notes_workbook():
+    from openpyxl.comments import Comment
+    from openpyxl.worksheet.hyperlink import Hyperlink
+    wb = Workbook()
+    ws = wb.active
+    ws.title = 'Links'
+    ws['A1'] = 'Example site'
+    ws['A1'].hyperlink = 'https://example.com/path?q=1&r=2'
+    ws['A2'] = 'Mail us'
+    ws['A2'].hyperlink = 'mailto:info@example.com'
+    ws['A3'] = 'Go to totals'
+    ws['A3'].hyperlink = Hyperlink(ref='A3', location="'Other sheet'!B3", display='Go to totals')
+    ws['A4'] = 'Name link'
+    ws['A4'].hyperlink = Hyperlink(ref='A4', location='SomeName')
+    ws['B1'] = 42
+    ws['B1'].comment = Comment('Checked by the treasurer', 'Kleon')
+    ws['C5'].comment = Comment('Empty cell with a note\nsecond line', 'Kleon')
+    o = wb.create_sheet('Other sheet')
+    o['B3'] = 'Totals here'
+    wb.save(os.path.join(FIX, 'features_links_notes.xlsx'))
+
+
+def word_find_document():
+    """Text for Find & Replace and Word Count: case variants, a word inside a longer word, a table."""
+    from docx import Document
+    d = Document()
+    d.add_paragraph('The Agora was the heart of Athens. The agora held markets.')
+    d.add_paragraph('AGORA in capitals, and agoraphobia is a longer word.')
+    d.add_paragraph('')
+    t = d.add_table(rows=1, cols=2)
+    t.cell(0, 0).text = 'agora'
+    t.cell(0, 1).text = 'Stoa'
+    d.add_paragraph('Price: 5$ (five dollars) and [brackets].')
+    d.save(os.path.join(FIX, 'features_word.docx'))
+
+
+def pinax_arrange_deck():
+    """Shapes to align, rotate and group, a table that cannot be, and a group saved by PowerPoint."""
+    from pptx import Presentation
+    from pptx.util import Inches
+    from pptx.enum.shapes import MSO_SHAPE
+    prs = Presentation()
+    prs.slide_width, prs.slide_height = Inches(13.333), Inches(7.5)
+    s = prs.slides.add_slide(prs.slide_layouts[6])  # Blank
+    for name, x, y, w, h in [('Alpha', 1, 1, 1, 1), ('Beta', 3, 2, 2, 0.5), ('Gamma', 8, 4, 1, 1)]:
+        sh = s.shapes.add_shape(MSO_SHAPE.RECTANGLE, Inches(x), Inches(y), Inches(w), Inches(h))
+        sh.name = name
+        sh.text_frame.text = name
+    t = s.shapes.add_table(2, 2, Inches(1), Inches(5.5), Inches(3), Inches(1)).table
+    t.cell(0, 0).text = 'Cell'
+    g = s.shapes.add_group_shape()
+    g.name = 'Saved group'
+    for name, x in [('Delta', 10), ('Epsilon', 11.5)]:
+        sh = g.shapes.add_shape(MSO_SHAPE.OVAL, Inches(x), Inches(1), Inches(1), Inches(1))
+        sh.name = name
+        sh.text_frame.text = name
+    prs.save(os.path.join(FIX, 'features_arrange.pptx'))
+
+
+def pinax_tables_deck():
+    """A plain 2x3 table with a header row, and one with a vertical merge."""
+    from pptx import Presentation
+    from pptx.util import Inches
+    prs = Presentation()
+    prs.slide_width, prs.slide_height = Inches(13.333), Inches(7.5)
+    s = prs.slides.add_slide(prs.slide_layouts[6])
+    t = s.shapes.add_table(2, 3, Inches(0.5), Inches(0.5), Inches(6), Inches(1)).table
+    for c, v in enumerate(['Head A', 'Head B', 'Head C']):
+        t.cell(0, c).text = v
+    for c, v in enumerate(['1', '2', '3']):
+        t.cell(1, c).text = v
+    m = s.shapes.add_table(3, 2, Inches(7), Inches(0.5), Inches(4), Inches(1.5)).table
+    m.cell(0, 0).merge(m.cell(1, 0))
+    m.cell(0, 0).text = 'Merged'
+    m.cell(0, 1).text = 'r0'
+    m.cell(1, 1).text = 'r1'
+    m.cell(2, 0).text = 'x'
+    m.cell(2, 1).text = 'y'
+    prs.save(os.path.join(FIX, 'features_tables.pptx'))
+
+
+def pinax_find_deck():
+    """Text to find on slides, across runs, in notes, a table and a group."""
+    from pptx import Presentation
+    from pptx.util import Inches
+    from pptx.enum.shapes import MSO_SHAPE
+    prs = Presentation()
+    s1 = prs.slides.add_slide(prs.slide_layouts[1])
+    s1.shapes.title.text = 'The Agora'
+    p = s1.placeholders[1].text_frame.paragraphs[0]
+    r1 = p.add_run()
+    r1.text = 'The ag'
+    r1.font.bold = True
+    r2 = p.add_run()
+    r2.text = 'ora of Athens'
+    s1.notes_slide.notes_text_frame.text = 'Mention the agora.'
+    s2 = prs.slides.add_slide(prs.slide_layouts[6])
+    t = s2.shapes.add_table(1, 2, Inches(0.5), Inches(0.5), Inches(4), Inches(0.5)).table
+    t.cell(0, 0).text = 'agora'
+    t.cell(0, 1).text = 'market'
+    g = s2.shapes.add_group_shape()
+    sh = g.shapes.add_shape(MSO_SHAPE.RECTANGLE, Inches(1), Inches(3), Inches(4), Inches(1))
+    sh.text_frame.text = 'agora agoraphobia'
+    s3 = prs.slides.add_slide(prs.slide_layouts[6])
+    sh = s3.shapes.add_shape(MSO_SHAPE.RECTANGLE, Inches(1), Inches(1), Inches(3), Inches(1))
+    sh.text_frame.text = 'AGORA'
+    prs.save(os.path.join(FIX, 'features_find.pptx'))
+
+
+def pinax_design_deck():
+    """Three slides; the third has a PowerPoint 2010 transition (Vortex) Pinax cannot edit."""
+    from pptx import Presentation
+    from pptx.util import Inches
+    from lxml import etree
+    prs = Presentation()
+    for i in range(3):
+        s = prs.slides.add_slide(prs.slide_layouts[5])
+        s.shapes.title.text = f'Slide {i + 1}'
+    vortex = (
+        '<mc:AlternateContent xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006">'
+        '<mc:Choice xmlns:p14="http://schemas.microsoft.com/office/powerpoint/2010/main" Requires="p14">'
+        '<p:transition xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" spd="slow" p14:dur="3000"><p14:vortex dir="r"/></p:transition>'
+        '</mc:Choice><mc:Fallback><p:transition xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" spd="slow"><p:fade/></p:transition></mc:Fallback>'
+        '</mc:AlternateContent>'
+    )
+    root = prs.slides[2]._element
+    clr = root.find('{http://schemas.openxmlformats.org/presentationml/2006/main}clrMapOvr')
+    clr.addnext(etree.fromstring(vortex))
+    prs.save(os.path.join(FIX, 'features_design.pptx'))
+
+
+if __name__ == '__main__':
+    filters_workbook()
+    cf_dv_workbook()
+    links_notes_workbook()
+    word_find_document()
+    pinax_arrange_deck()
+    pinax_tables_deck()
+    pinax_find_deck()
+    pinax_design_deck()
+    print('feature fixtures written to', FIX)

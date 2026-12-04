@@ -13,6 +13,9 @@ import { useDocSession } from '../lib/session';
 import { useToast } from '../lib/toast';
 import type { EditorProps } from '../lib/types';
 import { DeletePageDialog } from './DeletePageDialog';
+import { FindReplace } from './FindReplace';
+import { WordCountDialog } from './WordCountDialog';
+import { countDocx, type WordStats } from './wordcount';
 import { papyrosFonts } from './fonts';
 import { printDocument } from './print';
 import { quarantine } from './quarantine';
@@ -38,6 +41,9 @@ export default function Papyros({ doc, onExit }: EditorProps) {
   const [printing, setPrinting] = useState<string | null>(null);
   const [pageDialog, setPageDialog] = useState<{ current: number; total: number } | null>(null);
   const [marks, setMarks] = useState(false);
+  const [findOpen, setFindOpen] = useState(false);
+  const [findSeed, setFindSeed] = useState('');
+  const [wordCount, setWordCount] = useState<(WordStats & { pages: number }) | null>(null);
   const bodyRef = useRef<HTMLDivElement>(null);
 
   // Damaged side parts the editor would refuse are set aside here and put back on every save.
@@ -165,17 +171,46 @@ export default function Papyros({ doc, onExit }: EditorProps) {
     if (r?.ok) setMarks((m) => !m);
   }, []);
 
+  /** Opens Find and Replace, seeded with the selected text when it is short and on one line. */
+  const openFind = useCallback(() => {
+    const sel = window.getSelection()?.toString() ?? '';
+    setFindSeed(sel && sel.length <= 255 && !/[\r\n]/.test(sel) ? sel : '');
+    setFindOpen(true);
+  }, []);
+
+  const openWordCount = useCallback(async () => {
+    try {
+      const bytes = await serializeEditor();
+      const pages = editorRef.current?.getEditor()?.getTotalPages() ?? 1;
+      setWordCount({ ...countDocx(bytes), pages: Math.max(1, pages) });
+    } catch (err) {
+      toast.show(`Could not count the words: ${err instanceof Error ? err.message : String(err)}`, 'error');
+    }
+  }, [serializeEditor, toast]);
+
   // Ctrl/Cmd+P prints through Papyros (the packaged shortcut needs the paid converter).
+  // Ctrl/Cmd+H opens Find and Replace, and Ctrl+Shift+G the word count, as in Word.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (!(e.ctrlKey || e.metaKey) || e.altKey || e.shiftKey || e.key.toLowerCase() !== 'p') return;
-      e.preventDefault();
-      e.stopPropagation();
-      void print();
+      if (!(e.ctrlKey || e.metaKey) || e.altKey) return;
+      const k = e.key.toLowerCase();
+      if (!e.shiftKey && k === 'p') {
+        e.preventDefault();
+        e.stopPropagation();
+        void print();
+      } else if (!e.shiftKey && k === 'h') {
+        e.preventDefault();
+        e.stopPropagation();
+        openFind();
+      } else if (e.shiftKey && k === 'g') {
+        e.preventDefault();
+        e.stopPropagation();
+        void openWordCount();
+      }
     };
     window.addEventListener('keydown', onKey, { capture: true });
     return () => window.removeEventListener('keydown', onKey, { capture: true });
-  }, [print]);
+  }, [print, openFind, openWordCount]);
 
   const back = () => (session.dirty ? setConfirmLeave(true) : onExit());
 
@@ -217,6 +252,17 @@ export default function Papyros({ doc, onExit }: EditorProps) {
             >
               ¶
             </button>
+            <button type="button" className="btn btn--ghost-dark" onClick={openFind} title="Find and Replace (Ctrl+H)">
+              Find &amp; Replace
+            </button>
+            <button
+              type="button"
+              className="btn btn--ghost-dark"
+              onClick={() => void openWordCount()}
+              title="Word Count (Ctrl+Shift+G)"
+            >
+              Word count
+            </button>
             <button type="button" className="btn btn--ghost-dark" onClick={openDeletePage} disabled={!!printing}>
               Delete page
             </button>
@@ -248,6 +294,16 @@ export default function Papyros({ doc, onExit }: EditorProps) {
             {printing}
           </div>
         )}
+        <FindReplace
+          open={findOpen}
+          editorRef={editorRef}
+          initialQuery={findSeed}
+          onClose={() => {
+            setFindOpen(false);
+            editorRef.current?.focus();
+          }}
+          onReplaced={() => session.markDirty()}
+        />
         <DocxEditor
           ref={editorRef}
           className="greek-docx"
@@ -264,6 +320,7 @@ export default function Papyros({ doc, onExit }: EditorProps) {
           }}
         />
       </div>
+      <WordCountDialog stats={wordCount} onClose={() => setWordCount(null)} />
       <DeletePageDialog
         open={!!pageDialog}
         initialPage={pageDialog?.current ?? 1}

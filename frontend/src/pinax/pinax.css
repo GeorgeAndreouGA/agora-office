@@ -387,6 +387,16 @@
   cursor: pointer;
   outline: none;
 }
+.px-show__layer {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.px-show {
+  overflow: hidden;
+}
 .px-show__end {
   color: #d9d2c5;
   font-family: var(--font-body);
@@ -452,4 +462,30 @@
 }
 .px-opaque-slide strong {
   font-size: 40px;
+}
+
+/* ---------- Insert > Table size picker ---------- */
+.px-table-pick {
+  padding: 6px;
+}
+.px-table-pick__label {
+  font-size: 12px;
+  margin-bottom: 6px;
+  text-align: center;
+}
+.px-table-pick__grid {
+  display: grid;
+  gap: 2px;
+}
+.px-table-pick__cell {
+  width: 16px;
+  height: 16px;
+  padding: 0;
+  border: 1px solid #c9bca8;
+  background: #fff;
+  cursor: pointer;
+}
+.px-table-pick__cell.is-on {
+  background: #f1ddd1;
+  border-color: #a4472a;
 }

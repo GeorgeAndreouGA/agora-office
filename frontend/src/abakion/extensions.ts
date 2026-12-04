@@ -10,31 +10,10 @@
  * that part is not kept; gateFile counts those as lossy instead (see sheetExtensionLoss).
  */
 import { strFromU8, strToU8, unzipSync, zipSync, type Zippable } from 'fflate';
+import { sheetParts } from './sheetxml';
+import { X14_CF_URI } from './condformat';
 
-const NS_MAIN = 'http://schemas.openxmlformats.org/spreadsheetml/2006/main';
 const NS_REL = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships';
-const NS_PKG_REL = 'http://schemas.openxmlformats.org/package/2006/relationships';
-
-/** Sheet name -> its part name, read from workbook.xml and its relationships. */
-function sheetParts(files: Record<string, Uint8Array>): Map<string, string> {
-  const out = new Map<string, string>();
-  const wb = files['xl/workbook.xml'];
-  const rels = files['xl/_rels/workbook.xml.rels'];
-  if (!wb || !rels) return out;
-  const p = new DOMParser();
-  const wbDoc = p.parseFromString(strFromU8(wb), 'application/xml');
-  const relDoc = p.parseFromString(strFromU8(rels), 'application/xml');
-  const targets = new Map<string, string>();
-  for (const r of Array.from(relDoc.getElementsByTagNameNS(NS_PKG_REL, 'Relationship'))) {
-    const t = r.getAttribute('Target') ?? '';
-    targets.set(r.getAttribute('Id') ?? '', t.startsWith('/') ? t.slice(1) : `xl/${t}`.replace(/\/\.\//g, '/'));
-  }
-  for (const s of Array.from(wbDoc.getElementsByTagNameNS(NS_MAIN, 'sheet'))) {
-    const target = targets.get(s.getAttributeNS(NS_REL, 'id') ?? '');
-    if (target) out.set(s.getAttribute('name') ?? '', target);
-  }
-  return out;
-}
 
 function rootExtLst(doc: Document): Element | null {
   const root = doc.documentElement;
@@ -63,7 +42,8 @@ export function captureSheetExtensions(bytes: Uint8Array): Map<string, { uri: st
       const lst = rootExtLst(doc);
       if (!lst) continue;
       const exts = Array.from(lst.children)
-        .filter((e) => e.localName === 'ext' && !linksElsewhere(e))
+        // Conditional formats (x14) are read and written by condformat.ts, so a deleted rule stays deleted.
+        .filter((e) => e.localName === 'ext' && !linksElsewhere(e) && e.getAttribute('uri') !== X14_CF_URI)
         .map((e) => ({ uri: e.getAttribute('uri') ?? '', xml: ser.serializeToString(e) }));
       if (exts.length) out.set(name, exts);
     }

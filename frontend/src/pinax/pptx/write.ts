@@ -10,11 +10,12 @@
 import { strFromU8, unzipSync } from 'fflate';
 import { GateError, inspectPackage, isSafeProlog } from '../../lib/fileGate';
 import type { MediaStore } from '../media';
-import type { Deck, DeckState, Paragraph, RunProps, Slide, SlideElement, TableEl, TextBody, Xfrm } from '../model';
+import type { Deck, DeckState, GroupEl, Paragraph, RunProps, Slide, SlideElement, TableEl, TextBody, Xfrm } from '../model';
 import { CT, PkgWriter, REL, resolveTarget, type Pkg } from './package';
 import { readRunProps } from './read';
+import { writeTransition } from './transition';
 import type { Color, Fill, Line } from './theme';
-import { NS, attr, insertOrdered, is, kid, kids, make, parseXml, path, removeKids, setAttr } from './xml';
+import { NS, attr, esc, insertOrdered, is, kid, kids, make, parseXml, path, removeKids, setAttr } from './xml';
 
 export class SaveError extends Error {}
 
@@ -176,6 +177,24 @@ function writeSlide(deck: Deck, w: PkgWriter, slide: Slide, target: string) {
     }
   }
 
+  if (slide.transitionChanged) writeTransition(root, slide.transition);
+  if (slide.bgChanged) {
+    const cSld = kid(root, 'p:cSld');
+    const old = kid(cSld, 'p:bg');
+    if (old) cSld!.removeChild(old);
+    const fill = slide.background && slide.background.kind !== 'image' ? fillEl(doc, slide.background) : null;
+    if (cSld && fill) {
+      const bg = make(doc, 'p:bg');
+      const pr = make(doc, 'p:bgPr');
+      pr.appendChild(fill);
+      pr.appendChild(make(doc, 'a:effectLst'));
+      bg.appendChild(pr);
+      cSld.insertBefore(bg, cSld.firstElementChild);
+    } else if (cSld && old && slide.background) {
+      // A picture background Pinax did not change: keep it.
+      cSld.insertBefore(old, cSld.firstElementChild);
+    }
+  }
   if (slide.hidden) root.setAttribute('show', '0');
   else root.removeAttribute('show');
 
@@ -204,6 +223,7 @@ function maxShapeId(tree: Element): number {
 
 /** The XML for one element in the target slide: its original node, cloned and patched. */
 function elementNode(ctx: PatchCtx, el: SlideElement): Element {
+  if (el.type === 'group' && el.built) return builtGroupNode(ctx, el);
   const node = ctx.doc.importNode(el.xml!, true) as Element;
   stripNsDecl(node);
   remapRelIds(ctx, node, el.owner);
@@ -212,6 +232,37 @@ function elementNode(ctx: PatchCtx, el: SlideElement): Element {
     ? kids(node).map((b) => kids(b)[0]).filter((x): x is Element => !!x)
     : [node];
   for (const t of targets) patchElement(ctx, t, el);
+  return node;
+}
+
+/** A group made in Pinax: a new p:grpSp around its children, each written as on a slide. */
+function builtGroupNode(ctx: PatchCtx, el: GroupEl): Element {
+  const doc = ctx.doc;
+  if (el.xml) {
+    // A group from the file with edited children: keep its own properties, rewrite its children.
+    const shell = doc.importNode(el.xml, true) as Element;
+    stripNsDecl(shell);
+    remapRelIds(ctx, shell, el.owner);
+    for (const c of kids(shell)) if (!is(c, 'p:nvGrpSpPr') && !is(c, 'p:grpSpPr') && !is(c, 'p:extLst')) shell.removeChild(c);
+    const nv = path(shell, 'p:nvGrpSpPr', 'p:cNvPr');
+    if (nv && (el.owner === NEW_OWNER || el.owner !== (ctx.src ?? ''))) nv.setAttribute('id', String(ctx.nextId++));
+    const pr = kid(shell, 'p:grpSpPr') ?? shell.insertBefore(make(doc, 'p:grpSpPr'), kids(shell)[1] ?? null);
+    if (el.changed.xfrm) setXfrm(doc, pr, el.xfrm, 'a:xfrm');
+    const ext = kid(shell, 'p:extLst');
+    for (const c of el.children) shell.insertBefore(elementNode(ctx, c), ext);
+    return shell;
+  }
+  const n = (v: number) => String(Math.round(v));
+  const x = el.xfrm;
+  const rot = Math.round(x.rot * 60000) % 21600000;
+  const node = importFragment(
+    doc,
+    `<p:grpSp xmlns:a="${NS.a}" xmlns:r="${NS.r}" xmlns:p="${NS.p}"><p:nvGrpSpPr><p:cNvPr id="${ctx.nextId++}" name="${esc(el.name || 'Group')}"/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr>` +
+      `<p:grpSpPr><a:xfrm${rot ? ` rot="${rot < 0 ? rot + 21600000 : rot}"` : ''}${x.flipH ? ' flipH="1"' : ''}${x.flipV ? ' flipV="1"' : ''}>` +
+      `<a:off x="${n(x.x)}" y="${n(x.y)}"/><a:ext cx="${n(Math.max(0, x.w))}" cy="${n(Math.max(0, x.h))}"/>` +
+      `<a:chOff x="${n(el.child.x)}" y="${n(el.child.y)}"/><a:chExt cx="${n(el.child.w)}" cy="${n(el.child.h)}"/></a:xfrm></p:grpSpPr></p:grpSp>`,
+  );
+  for (const c of el.children) node.appendChild(elementNode(ctx, c));
   return node;
 }
 
