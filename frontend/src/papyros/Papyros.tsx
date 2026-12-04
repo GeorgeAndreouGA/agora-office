@@ -9,6 +9,7 @@ import './papyros.css';
 import { ConfirmDialog } from '../components/ConfirmDialog';
 import { EditorHeader } from '../components/EditorHeader';
 import { choosePdfTarget } from '../lib/fileAccess';
+import { useCompact } from '../lib/mobile';
 import { useDocSession } from '../lib/session';
 import { useToast } from '../lib/toast';
 import type { EditorProps } from '../lib/types';
@@ -31,8 +32,12 @@ const FILE_MENU_OVERRIDES = (
   </DocxEditor.Menu.File>
 );
 
+// On a phone the page shrinks to the screen width (down to 30%) instead of scrolling sideways.
+const PHONE_ZOOM = { type: 'fit', fit: 'pageWidth', minZoom: 0.3, maxZoom: 1 } as const;
+
 export default function Papyros({ doc, onExit }: EditorProps) {
   const toast = useToast();
+  const compact = useCompact();
   const editorRef = useRef<DocxEditorRef>(null);
   // Packaged substitutes, plus the shared font map for every family they do not cover.
   const fontResolver = useMemo(() => papyrosFonts(), []);
@@ -310,6 +315,8 @@ export default function Papyros({ doc, onExit }: EditorProps) {
           document={source}
           fonts={fonts}
           colorMode="light"
+          rulers={!compact}
+          zoomMode={compact ? PHONE_ZOOM : 'auto'}
           title={title}
           onTitleChange={session.rename}
           onSave={() => void session.save()}
