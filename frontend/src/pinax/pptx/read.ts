@@ -33,6 +33,7 @@ import {
   newId,
 } from '../model';
 import { Pkg, REL } from './package';
+import { readTransition } from './transition';
 import {
   type Color,
   type ColorContext,
@@ -196,6 +197,7 @@ function opaqueSlide(deck: Deck, part: string, layoutPart: string): Slide | null
     layout: layout.part,
     elements: [],
     background: null,
+    transition: { kind: 'none', dir: 'r', duration: 0.75 },
     hidden: false,
     notes: null,
     ctx: master.ctx,
@@ -225,6 +227,7 @@ export function buildSlide(deck: Deck, doc: Document, part: string | null, layou
     layout: layout.part,
     elements: readElements(tree, { deck, owner, ctx, master, layout, decorations: false }),
     background: readBackground(kid(kid(root, 'p:cSld'), 'p:bg'), ctx, owner),
+    transition: readTransition(root),
     hidden: attr(root, 'show') === '0' || attr(root, 'show') === 'false',
     notes: part ? readNotes(deck, part) : deck.notesMaster ? [] : null,
     ctx,

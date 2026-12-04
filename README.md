@@ -7,7 +7,7 @@ Ancient Greek look.
 |---|---|
 | **Papyros** (Πάπυρος) | Word editor: styles, tables, images, headers/footers, page setup, **Find & Replace**, **Word count**, one-click **Download PDF**, Print |
 | **Abakion** (Ἀβάκιον) | Excel editor: formulas (worker-thread engine), multiple sheets, formatting, merges, frozen panes, sort, filters (kept in the file with their criteria), Find & Replace (Ctrl+F / Ctrl+H), conditional formatting (highlight rules, colour scales, data bars, icon sets) and data validation (drop-down lists, number/date/length limits, custom formulas), CSV export (displayed values; text that looks like a formula is prefixed with `'` so spreadsheets do not run it) |
-| **Pinax** (Πίναξ) | PowerPoint editor: opens and saves real `.pptx`; text, shapes, pictures, table text, **align, distribute, rotate, flip, group** (Ctrl+G), **insert tables and add or delete rows and columns**, **Find & Replace** (Ctrl+H, slides and notes), slide sorter, speaker notes, full-screen slideshow, **Download PDF** |
+| **Pinax** (Πίναξ) | PowerPoint editor: opens and saves real `.pptx`; text, shapes, pictures, table text, **align, distribute, rotate, flip, group** (Ctrl+G), **insert tables and add or delete rows and columns**, **Find & Replace** (Ctrl+H, slides and notes), **slide backgrounds and transitions**, slide sorter, speaker notes, full-screen slideshow, **Download PDF** |
 | **Hub** | Pick an editor, open a file, or drop one anywhere on the page |
 
 **Documents never leave the browser.** The container is a static file server; files are opened, edited and

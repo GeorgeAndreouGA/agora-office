@@ -221,6 +221,28 @@ def pinax_find_deck():
     prs.save(os.path.join(FIX, 'features_find.pptx'))
 
 
+def pinax_design_deck():
+    """Three slides; the third has a PowerPoint 2010 transition (Vortex) Pinax cannot edit."""
+    from pptx import Presentation
+    from pptx.util import Inches
+    from lxml import etree
+    prs = Presentation()
+    for i in range(3):
+        s = prs.slides.add_slide(prs.slide_layouts[5])
+        s.shapes.title.text = f'Slide {i + 1}'
+    vortex = (
+        '<mc:AlternateContent xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006">'
+        '<mc:Choice xmlns:p14="http://schemas.microsoft.com/office/powerpoint/2010/main" Requires="p14">'
+        '<p:transition xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" spd="slow" p14:dur="3000"><p14:vortex dir="r"/></p:transition>'
+        '</mc:Choice><mc:Fallback><p:transition xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" spd="slow"><p:fade/></p:transition></mc:Fallback>'
+        '</mc:AlternateContent>'
+    )
+    root = prs.slides[2]._element
+    clr = root.find('{http://schemas.openxmlformats.org/presentationml/2006/main}clrMapOvr')
+    clr.addnext(etree.fromstring(vortex))
+    prs.save(os.path.join(FIX, 'features_design.pptx'))
+
+
 if __name__ == '__main__':
     filters_workbook()
     cf_dv_workbook()
@@ -229,4 +251,5 @@ if __name__ == '__main__':
     pinax_arrange_deck()
     pinax_tables_deck()
     pinax_find_deck()
+    pinax_design_deck()
     print('feature fixtures written to', FIX)

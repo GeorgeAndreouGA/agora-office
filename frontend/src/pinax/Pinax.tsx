@@ -44,6 +44,7 @@ import {
 } from './ops';
 import { blankDeckBytes } from './pptx/blank';
 import { DeckError, openDeck } from './pptx/read';
+import { TRANSITIONS, type Dir, type Transition, type TransitionKind } from './pptx/transition';
 import { type Color, cssColor } from './pptx/theme';
 import { writeDeck } from './pptx/write';
 import type { RenderEnv } from './render';
@@ -560,6 +561,32 @@ function PinaxEditor({ doc, onExit, loaded }: EditorProps & { loaded: Loaded }) 
     }
   };
 
+  // ---- design: background and transition ----
+  const editable = slides.filter((s) => !s.opaque);
+  const setBackground = (c: Color | null, all = false) =>
+    setSlides(
+      slides.map((s, k) => ((all || k === index) && !s.opaque ? { ...s, background: c ? { kind: 'solid', color: c } : null, bgChanged: true, changed: true } : s)),
+    );
+  const applyBackgroundToAll = () => {
+    if (!slide || slide.opaque) return;
+    const bg = slide.background;
+    if (bg && bg.kind !== 'solid' && bg.kind !== 'none') {
+      toast.show('Only a plain colour background can be applied to all slides here. Pick a colour first.', 'info');
+      return;
+    }
+    setSlides(slides.map((s) => (s.opaque || s === slide ? s : { ...s, background: bg, bgChanged: true, changed: true })));
+    toast.show(`Background applied to ${editable.length} ${editable.length === 1 ? 'slide' : 'slides'}.`, 'success');
+  };
+  const transition = slide?.transition ?? { kind: 'none' as const, dir: 'r' as Dir, duration: 0.75 };
+  const setTransition = (patch: Partial<Transition>, all = false) => {
+    if (!slide || slide.opaque) return;
+    const t = { ...slide.transition, ...patch };
+    // Picking a kind starts from PowerPoint's default speed for it, unless one was set.
+    setSlides(slides.map((s, k) => ((all || k === index) && !s.opaque ? { ...s, transition: all ? { ...t } : t, transitionChanged: true, changed: true } : s)));
+  };
+  const pickTransition = (kind: TransitionKind) => setTransition({ kind, name: undefined, duration: kind === 'fade' ? 0.7 : kind === 'cut' ? 0.1 : transition.duration || 0.75 });
+  const transitionLabel = transition.kind === 'other' ? `Other (${transition.name ?? 'kept'})` : (TRANSITIONS.find((t) => t.kind === transition.kind)?.label ?? 'None');
+
   // ---- find and replace ----
   const goToHit = (hit: Hit) => {
     setEditing(null);
@@ -811,6 +838,66 @@ function PinaxEditor({ doc, onExit, loaded }: EditorProps & { loaded: Loaded }) 
             🗑
           </button>
         </Group>
+        <Group label="Design">
+          <Swatches
+            label="Slide background"
+            disabled={!slide || !!slide.opaque}
+            current={slide?.background?.kind === 'solid' ? slide.background.color : null}
+            theme={themeColors}
+            onPick={(c) => setBackground(c)}
+            allowNone
+            noneLabel="Layout's"
+            glyph="▭"
+          />
+          <button type="button" className="px-tb px-tb--text" disabled={!slide || !!slide.opaque} onClick={applyBackgroundToAll} title="Give every slide this slide's background">
+            Background to all
+          </button>
+          <Menu label={`Transition: ${transitionLabel}`} title="How this slide enters in the slideshow" disabled={!slide || !!slide.opaque}>
+            {TRANSITIONS.map((t) => (
+              <button key={t.kind} type="button" role="menuitemradio" aria-checked={transition.kind === t.kind} onClick={() => pickTransition(t.kind)}>
+                {t.label}
+              </button>
+            ))}
+          </Menu>
+          <Menu label="Effect options" title="Direction and speed of the transition" disabled={!slide || !!slide.opaque || transition.kind === 'none' || transition.kind === 'other'}>
+            {TRANSITIONS.find((t) => t.kind === transition.kind)?.dirs &&
+              (
+                [
+                  ['r', 'From right'],
+                  ['l', 'From left'],
+                  ['d', 'From bottom'],
+                  ['u', 'From top'],
+                ] as [Dir, string][]
+              ).map(([d, label]) => (
+                <button key={d} type="button" role="menuitemradio" aria-checked={transition.dir === d} onClick={() => setTransition({ dir: d })}>
+                  {label}
+                </button>
+              ))}
+            {(
+              [
+                [1, 'Slow'],
+                [0.75, 'Medium'],
+                [0.5, 'Fast'],
+              ] as [number, string][]
+            ).map(([d, label]) => (
+              <button key={label} type="button" role="menuitemradio" aria-checked={Math.abs(transition.duration - d) < 0.13} onClick={() => setTransition({ duration: d })}>
+                {label}
+              </button>
+            ))}
+          </Menu>
+          <button
+            type="button"
+            className="px-tb px-tb--text"
+            disabled={!slide || !!slide.opaque || transition.kind === 'other'}
+            onClick={() => {
+              setTransition({}, true);
+              toast.show(`Transition applied to ${editable.length} ${editable.length === 1 ? 'slide' : 'slides'}.`, 'success');
+            }}
+            title="Give every slide this slide's transition"
+          >
+            Transition to all
+          </button>
+        </Group>
       </div>
 
       <div className="editor-body px-body">
@@ -979,9 +1066,11 @@ function Swatches({
   theme,
   onPick,
   allowNone,
+  noneLabel = 'None',
   glyph,
 }: {
   label: string;
+  noneLabel?: string;
   disabled?: boolean;
   current: Color | null;
   theme: string[];
@@ -1028,7 +1117,7 @@ function Swatches({
             </label>
             {allowNone && (
               <button type="button" className="px-tb px-tb--text" onClick={() => pick(null)}>
-                None
+                {noneLabel}
               </button>
             )}
           </div>

@@ -9,6 +9,7 @@
  */
 import type { Color, ColorContext, Fill, Line, Theme } from './pptx/theme';
 import type { Pkg } from './pptx/package';
+import type { Transition } from './pptx/transition';
 
 export const EMU_PER_PX = 9525; // 96 dpi
 export const EMU_PER_PT = 12700;
@@ -228,6 +229,11 @@ export interface Slide {
   elements: SlideElement[];
   /** The slide's own background, or null to inherit the layout's. */
   background: Fill | null;
+  /** The background was changed in Pinax (Format Background). */
+  bgChanged?: true;
+  /** How the slide enters in a slideshow. */
+  transition: Transition;
+  transitionChanged?: true;
   hidden: boolean;
   /** Speaker notes as plain paragraphs; null when the slide has none. */
   notes: string[] | null;

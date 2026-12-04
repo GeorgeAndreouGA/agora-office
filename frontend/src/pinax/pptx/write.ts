@@ -13,6 +13,7 @@ import type { MediaStore } from '../media';
 import type { Deck, DeckState, GroupEl, Paragraph, RunProps, Slide, SlideElement, TableEl, TextBody, Xfrm } from '../model';
 import { CT, PkgWriter, REL, resolveTarget, type Pkg } from './package';
 import { readRunProps } from './read';
+import { writeTransition } from './transition';
 import type { Color, Fill, Line } from './theme';
 import { NS, attr, esc, insertOrdered, is, kid, kids, make, parseXml, path, removeKids, setAttr } from './xml';
 
@@ -176,6 +177,24 @@ function writeSlide(deck: Deck, w: PkgWriter, slide: Slide, target: string) {
     }
   }
 
+  if (slide.transitionChanged) writeTransition(root, slide.transition);
+  if (slide.bgChanged) {
+    const cSld = kid(root, 'p:cSld');
+    const old = kid(cSld, 'p:bg');
+    if (old) cSld!.removeChild(old);
+    const fill = slide.background && slide.background.kind !== 'image' ? fillEl(doc, slide.background) : null;
+    if (cSld && fill) {
+      const bg = make(doc, 'p:bg');
+      const pr = make(doc, 'p:bgPr');
+      pr.appendChild(fill);
+      pr.appendChild(make(doc, 'a:effectLst'));
+      bg.appendChild(pr);
+      cSld.insertBefore(bg, cSld.firstElementChild);
+    } else if (cSld && old && slide.background) {
+      // A picture background Pinax did not change: keep it.
+      cSld.insertBefore(old, cSld.firstElementChild);
+    }
+  }
   if (slide.hidden) root.setAttribute('show', '0');
   else root.removeAttribute('show');
 

@@ -6,7 +6,7 @@ Run with the app served at BASE (same as tests/e2e.py), after tests/make_feature
   python3 tests/features_e2e.py http://127.0.0.1:8090/something/ [section ...]
 
 Sections: excel-data (sort, filter, find & replace), excel-rules (conditional formatting and
-data validation), excel-links (hyperlinks and notes), word-find (Find & Replace and Word Count in Papyros), pinax-arrange (align, rotate, group), pinax-tables (insert table, rows and columns), pinax-find (Find & Replace in Pinax). With no section names, all run.
+data validation), excel-links (hyperlinks and notes), word-find (Find & Replace and Word Count in Papyros), pinax-arrange (align, rotate, group), pinax-tables (insert table, rows and columns), pinax-find (Find & Replace in Pinax), pinax-design (backgrounds and transitions). With no section names, all run.
 Each saved file is re-read with openpyxl / python-docx / python-pptx, so what is checked is what
 Office will open, not just what the editor shows.
 """
@@ -867,6 +867,116 @@ def pinax_find(browser):
         check(os.path.exists(path[:-5] + '.pdf'), f'LibreOffice opens the replaced deck ({r.returncode})')
 
 
+def pinax_design(browser):
+    """Pinax slide backgrounds and transitions, saved as PowerPoint writes them and played in the show."""
+    print('--- PowerPoint: backgrounds and transitions ---')
+    ctx, page = new_page(browser)
+    open_fixture(page, 'features_design.pptx')
+    page.locator('.hdr__app', has_text='Pinax').wait_for(timeout=20000)
+    page.locator('.px-canvas .px-slide').wait_for(timeout=20000)
+    page.wait_for_timeout(800)
+    tb = page.locator('.px-toolbar')
+    thumbs = page.locator('.px-thumb__btn')
+
+    def slide_bg():
+        return page.locator('.px-canvas .px-slide').evaluate('e => getComputedStyle(e).backgroundColor')
+
+    def toast_has(text):
+        try:
+            page.locator('.toast', has_text=text).first.wait_for(timeout=3000)
+            return True
+        except Exception:
+            return False
+
+    def transition_menu():
+        return tb.locator('button[aria-haspopup="menu"]', has_text='Transition:').first
+
+    def pick_transition(label):
+        transition_menu().click()
+        tb.get_by_role('menuitemradio', name=label, exact=True).click()
+        page.wait_for_timeout(200)
+
+    def effect(label):
+        tb.get_by_role('button', name='Effect options ▾').click()
+        tb.get_by_role('menuitemradio', name=label, exact=True).click()
+        page.wait_for_timeout(200)
+
+    tb.get_by_role('button', name='Slide background').click()
+    tb.get_by_role('button', name='#C00000').first.click()
+    page.wait_for_timeout(200)
+    check(slide_bg() == 'rgb(192, 0, 0)', f'a background colour shows on the slide ({slide_bg()})')
+    tb.get_by_role('button', name='Background to all').click()
+    check(toast_has('Background applied to 3 slides'), 'Background to all says how many slides')
+    thumbs.nth(1).click()
+    page.wait_for_timeout(300)
+    check(slide_bg() == 'rgb(192, 0, 0)', 'other slides get the background')
+    tb.get_by_role('button', name='Slide background').click()
+    tb.get_by_role('button', name="Layout's").click()
+    page.wait_for_timeout(200)
+    check(slide_bg() == 'rgb(255, 255, 255)', f"Layout's resets one slide to its layout's background ({slide_bg()})")
+
+    check(tb.get_by_role('button', name='Effect options ▾').is_disabled(), 'Effect options are off without a transition')
+    pick_transition('Wipe')
+    check('Transition: Wipe' in transition_menu().inner_text(), 'the chosen transition shows on the button')
+    thumbs.nth(2).click()
+    page.wait_for_timeout(300)
+    check('Other (vortex)' in transition_menu().inner_text(), f'a PowerPoint 2010 transition is named and kept ({transition_menu().inner_text()!r})')
+    check(tb.get_by_role('button', name='Transition to all').is_disabled(), 'it cannot be copied to other slides')
+    thumbs.nth(0).click()
+    page.wait_for_timeout(300)
+    pick_transition('Push')
+    effect('From top')
+    effect('Slow')
+
+    # The slideshow plays the transition of the slide it moves to.
+    thumbs.nth(1).click()
+    page.wait_for_timeout(200)
+    page.keyboard.press('Shift+F5')
+    page.locator('.px-show').wait_for(timeout=5000)
+    page.wait_for_timeout(300)
+    page.keyboard.press('ArrowLeft')
+    page.wait_for_timeout(100)
+    page.keyboard.press('ArrowRight')
+    page.wait_for_timeout(150)
+    layers = page.locator('.px-show__layer').count()
+    kind = page.locator('.px-show__layer[data-transition]').get_attribute('data-transition')
+    check(layers == 2 and kind == 'wipe', f'moving forward plays the wipe, with the old slide underneath ({layers}, {kind})')
+    page.wait_for_timeout(1200)
+    check(page.locator('.px-show__layer').count() == 1, 'the old slide is gone when the transition ends')
+    page.keyboard.press('ArrowLeft')
+    page.wait_for_timeout(150)
+    check(page.locator('.px-show__layer').count() == 1, 'going back shows the slide at once, as PowerPoint does')
+    page.keyboard.press('Escape')
+    page.wait_for_timeout(300)
+
+    path = save(page, 'design.pptx')
+    z = zipfile.ZipFile(path)
+    x1, x2, x3 = (z.read(f'ppt/slides/slide{i}.xml').decode() for i in (1, 2, 3))
+    check('<p:bg><p:bgPr><a:solidFill><a:srgbClr val="C00000"/></a:solidFill><a:effectLst/></p:bgPr></p:bg>' in x1, 'the background is saved as PowerPoint writes it')
+    check('<p:bg>' not in x2 and 'C00000' in x3, "a slide reset to the layout's background has none of its own; the others keep theirs")
+    check(re.search(r'<p:transition spd="slow"><p:push dir="d"/></p:transition>', x1) is not None, f'Push from top, slow, is saved ({re.findall(r"<p:transition.*?</p:transition>", x1)})')
+    check('<p:wipe dir="l"/>' in x2, 'Wipe from the right is saved')
+    check('p14:vortex' in x3 and x3.count('<p:transition') == 2, 'the Vortex transition is kept exactly')
+    for x in (x1, x2, x3):
+        i_clr, i_tr = x.find('<p:clrMapOvr'), x.find('<p:transition')
+        if i_tr >= 0 and i_tr < i_clr:
+            check(False, 'the transition comes after the colour mapping')
+            break
+    else:
+        check(True, 'the transition comes after the colour mapping')
+
+    open_fixture_path(page, path)
+    page.locator('.px-canvas .px-slide').wait_for(timeout=20000)
+    page.wait_for_timeout(600)
+    check('Transition: Push' in transition_menu().inner_text() and slide_bg() == 'rgb(192, 0, 0)', 'Pinax reads its own background and transition back')
+    errs = [e for e in page.errors if 'CSP' not in e]
+    check(not errs, f'no console errors with backgrounds and transitions {errs[:3]}')
+    ctx.close()
+    if shutil.which('soffice'):
+        r = subprocess.run(['soffice', '--headless', '--convert-to', 'pdf', '--outdir', OUT, path], capture_output=True, timeout=120)
+        check(os.path.exists(path[:-5] + '.pdf'), f'LibreOffice opens the deck with backgrounds and transitions ({r.returncode})')
+
+
 with sync_playwright() as p:
     browser = p.chromium.launch(args=['--no-sandbox'])
     if wanted('excel-data'):
@@ -883,6 +993,8 @@ with sync_playwright() as p:
         pinax_tables(browser)
     if wanted('pinax-find'):
         pinax_find(browser)
+    if wanted('pinax-design'):
+        pinax_design(browser)
     browser.close()
 
 print()
