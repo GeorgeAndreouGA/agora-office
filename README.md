@@ -9,6 +9,7 @@ Ancient Greek look.
 | **Abakion** (Ἀβάκιον) | Excel editor: formulas (worker-thread engine), multiple sheets, formatting, merges, frozen panes, sort, filters (kept in the file with their criteria), Find & Replace (Ctrl+F / Ctrl+H), conditional formatting (highlight rules, colour scales, data bars, icon sets) and data validation (drop-down lists, number/date/length limits, custom formulas), CSV export (displayed values; text that looks like a formula is prefixed with `'` so spreadsheets do not run it) |
 | **Pinax** (Πίναξ) | PowerPoint editor: opens and saves real `.pptx`; text, shapes, pictures, table text, **align, distribute, rotate, flip, group** (Ctrl+G), **insert tables and add or delete rows and columns**, **Find & Replace** (Ctrl+H, slides and notes), **slide backgrounds and transitions**, **charts** (show, insert, edit data), **entrance animations** played click by click in the slideshow, slide sorter, speaker notes, full-screen slideshow, **Download PDF** |
 | **Hub** | Pick an editor, open a file, or drop one anywhere on the page |
+| **Phones and tablets** | On a phone the editor header is one row (back, file name, Save, ⋯ More); the other actions and the autosave status are in More. The app keeps to the part of the screen above the on-screen keyboard, and Papyros shrinks the page to the screen width |
 
 **Documents never leave the browser.** The container is a static file server; files are opened, edited and
 saved inside the tab. They live in RAM only: reload or close the tab and they are gone unless saved (you are
@@ -284,6 +285,7 @@ python3 tests/print_check.py  https://your-domain/something/
 python3 tests/autosave_check.py https://your-domain/something/
 python3 tests/make_feature_fixtures.py   # files for the feature checks below
 python3 tests/features_e2e.py https://your-domain/something/   # Office features: sort, filter, find & replace, conditional formatting, validation, links, notes, Word Find & Replace and word count
+python3 tests/mobile_e2e.py   https://your-domain/something/   # phones and tablets: compact header, More menu, Word page fits, touch typing
 ```
 
 The suites check the hub, the gate refusing 15 kinds of hostile file, Word, Excel and PowerPoint

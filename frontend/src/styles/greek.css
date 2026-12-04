@@ -860,3 +860,217 @@ body {
   flex-wrap: wrap;
   gap: 6px;
 }
+
+/* ---------- phones and tablets (see lib/mobile.ts) ---------- */
+html {
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
+}
+/* No double-tap zoom delay on controls; pinch zoom of the page stays available. */
+button,
+select,
+input,
+label,
+a {
+  touch-action: manipulation;
+}
+/* The editor takes the part of the screen above the on-screen keyboard (iOS lays the keyboard
+   over the page instead of resizing it). --app-height is kept by trackViewport(). */
+.editor-shell {
+  height: var(--app-height, 100%);
+  padding-left: env(safe-area-inset-left);
+  padding-right: env(safe-area-inset-right);
+}
+/* Pulling down to refresh would throw an unsaved document away. */
+html:has(.editor-shell),
+html:has(.editor-shell) body {
+  overscroll-behavior: none;
+}
+.hdr {
+  padding-top: max(8px, env(safe-area-inset-top));
+}
+.hub__top {
+  padding-top: max(20px, env(safe-area-inset-top));
+}
+.hub__foot {
+  padding-bottom: max(18px, env(safe-area-inset-bottom));
+}
+.toasts {
+  bottom: calc(16px + env(safe-area-inset-bottom) + var(--kb-inset, 0px));
+}
+
+/* Compact header: one row. */
+.hdr--compact {
+  flex-wrap: nowrap;
+  gap: 8px;
+  padding: max(4px, env(safe-area-inset-top)) 8px 4px 4px;
+}
+.hdr--compact .hdr__left {
+  flex: 1 1 auto;
+  flex-wrap: nowrap;
+  gap: 6px;
+  min-width: 0;
+}
+.hdr--compact .hdr__right {
+  flex: none;
+  flex-wrap: nowrap;
+  gap: 6px;
+}
+.hdr--compact .hdr__back {
+  padding: 0 6px;
+  min-width: 44px;
+}
+.hdr--compact .hdr__back-label,
+.hdr--compact .hdr__divider {
+  display: none;
+}
+.hdr--compact .hdr__app {
+  font-size: 15px;
+}
+.hdr--compact .hdr__file {
+  flex: 1 1 auto;
+  min-width: 0;
+  max-width: none;
+  font-size: 15px;
+}
+.hdr--compact .hdr__pill {
+  flex: none;
+  padding: 0;
+  width: 14px;
+  height: 14px;
+  justify-content: center;
+  background: transparent;
+}
+.hdr--compact .hdr__pill .hdr__dot {
+  width: 10px;
+  height: 10px;
+}
+/* Visually hidden, still read out. */
+.hdr--compact .hdr__pill-text {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}
+.hdr--compact .btn {
+  padding: 0 14px;
+}
+.hdr__more {
+  position: relative;
+}
+.hdr__more-btn {
+  width: 44px;
+  height: 44px;
+  border: 1px solid #6a5d52;
+  border-radius: 3px;
+  background: transparent;
+  color: var(--marble);
+  font-size: 22px;
+  line-height: 1;
+  cursor: pointer;
+}
+.hdr__more-btn[aria-expanded='true'] {
+  background: var(--ink-2);
+  border-color: var(--gold);
+}
+.hdr__more-panel {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  z-index: 1100;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  width: max-content;
+  min-width: 220px;
+  max-width: calc(100vw - 16px);
+  max-height: calc(var(--app-height, 100vh) - 72px);
+  overflow-y: auto;
+  padding: 8px;
+  background: var(--ink);
+  border: 1px solid #4a4038;
+  border-radius: 4px;
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.45);
+}
+.hdr__more-panel[hidden] {
+  display: none;
+}
+.hdr__more-panel > .btn,
+.hdr__more-panel .hdr__chip-btn {
+  width: 100%;
+  justify-content: flex-start;
+  min-height: 44px;
+}
+.hdr__more-status {
+  padding: 4px 6px 6px;
+  border-bottom: 1px solid #3a322b;
+}
+.hdr__more-status .hdr__autosave {
+  white-space: normal;
+}
+
+@media (max-width: 380px) {
+  /* The smallest phones: the app name gives way to the file name. */
+  .hdr--compact .hdr__app {
+    display: none;
+  }
+}
+
+/* Touch screens: text fields at 16px so iOS does not zoom the page on focus; bigger targets. */
+@media (hover: none) and (pointer: coarse) {
+  input:not([type='checkbox']):not([type='radio']),
+  select,
+  textarea {
+    font-size: max(16px, 1em);
+  }
+  .find-replace {
+    font-size: 16px;
+  }
+  .find-replace__close {
+    min-width: 44px;
+    min-height: 44px;
+  }
+  .find-replace input[type='checkbox'] {
+    width: 20px;
+    height: 20px;
+  }
+  .find-replace__options label {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    min-height: 36px;
+  }
+}
+
+@media (max-width: 760px) {
+  /* Find and Replace becomes a sheet across the top of the editor. */
+  .find-replace,
+  .papyros .find-replace {
+    top: 8px;
+    left: 8px;
+    right: 8px;
+    width: auto;
+  }
+  .confirm {
+    max-width: calc(100vw - 24px);
+    padding: 20px;
+  }
+  .confirm__actions .btn {
+    flex: 1 1 auto;
+  }
+  .editor-notice {
+    font-size: 14px;
+  }
+  .hub__main {
+    padding: 32px 16px 32px;
+    gap: 32px;
+  }
+  .cards {
+    grid-template-columns: 1fr;
+  }
+  .hero__lede {
+    font-size: 17px;
+  }
+}

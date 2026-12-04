@@ -1,5 +1,6 @@
-import { useEffect, useState, type ReactNode } from 'react';
+import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { KIND_INFO, type DocKind } from '../lib/config';
+import { useCompact } from '../lib/mobile';
 import type { DocSession } from '../lib/session';
 import { BackIcon } from './Ornaments';
 
@@ -68,35 +69,123 @@ interface Props {
   extraActions?: ReactNode;
 }
 
+/**
+ * On a phone the header is one row (back, file name, Save, More); everything else, the
+ * autosave status included, moves into the More menu so the document keeps the screen.
+ */
 export function EditorHeader({ kind, session, onBack, extraActions }: Props) {
   const info = KIND_INFO[kind];
+  const compact = useCompact();
+  const status = session.dirty ? 'Unsaved changes' : session.lastSavedAt ? 'All changes saved' : 'No changes';
+  const saveAs = (
+    <button type="button" className="btn btn--ghost-dark" onClick={() => void session.saveAs()} disabled={session.saving}>
+      Save as…
+    </button>
+  );
+  const save = (
+    <button type="button" className={`btn btn--${kind}`} onClick={() => void session.save()} disabled={session.saving}>
+      Save
+    </button>
+  );
   return (
-    <header className={`hdr hdr--${kind}`}>
+    <header className={`hdr hdr--${kind} ${compact ? 'hdr--compact' : ''}`}>
       <div className="hdr__left">
         <button type="button" className="hdr__back" onClick={onBack} aria-label="Back to the Greek Office hub">
           <BackIcon />
-          <span lang="el">ΓΡΑΦΕΙΟ</span>
+          <span lang="el" className="hdr__back-label">
+            ΓΡΑΦΕΙΟ
+          </span>
         </button>
         <span className="hdr__divider" aria-hidden="true" />
         <span className="hdr__app">{info.app}</span>
         <span className="hdr__file" title={session.name}>
           {session.name}
         </span>
-        <span className={`hdr__pill ${session.dirty ? 'hdr__pill--dirty' : ''}`}>
+        <span className={`hdr__pill ${session.dirty ? 'hdr__pill--dirty' : ''}`} title={status}>
           <span className="hdr__dot" aria-hidden="true" />
-          {session.dirty ? 'Unsaved changes' : session.lastSavedAt ? 'All changes saved' : 'No changes'}
+          <span className="hdr__pill-text">{status}</span>
         </span>
       </div>
       <div className="hdr__right">
-        <AutosaveStatus session={session} />
-        {extraActions}
-        <button type="button" className="btn btn--ghost-dark" onClick={() => void session.saveAs()} disabled={session.saving}>
-          Save as…
-        </button>
-        <button type="button" className={`btn btn--${kind}`} onClick={() => void session.save()} disabled={session.saving}>
-          Save
-        </button>
+        {compact ? (
+          <>
+            {save}
+            <MoreMenu label={`More ${info.app} actions`}>
+              <div className="hdr__more-status">
+                <AutosaveStatus session={session} />
+              </div>
+              {extraActions}
+              {saveAs}
+            </MoreMenu>
+          </>
+        ) : (
+          <>
+            <AutosaveStatus session={session} />
+            {extraActions}
+            {saveAs}
+            {save}
+          </>
+        )}
       </div>
     </header>
+  );
+}
+
+/**
+ * The ⋯ menu of the compact header. A tap on any action in it closes it, as do Escape, a tap
+ * outside, and the layout leaving the compact size.
+ */
+function MoreMenu({ label, children }: { label: string; children: ReactNode }) {
+  const [open, setOpen] = useState(false);
+  const ref = useRef<HTMLDivElement>(null);
+  const panelId = useId();
+  useEffect(() => {
+    if (!open) return;
+    const panel = ref.current?.querySelector<HTMLElement>('.hdr__more-panel');
+    panel?.querySelector<HTMLElement>('button:not(:disabled)')?.focus({ preventScroll: true });
+    const onDown = (e: PointerEvent) => {
+      if (!ref.current?.contains(e.target as Node)) setOpen(false);
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return;
+      e.stopPropagation();
+      setOpen(false);
+      ref.current?.querySelector<HTMLElement>('.hdr__more-btn')?.focus();
+    };
+    window.addEventListener('pointerdown', onDown, true);
+    window.addEventListener('keydown', onKey, true);
+    return () => {
+      window.removeEventListener('pointerdown', onDown, true);
+      window.removeEventListener('keydown', onKey, true);
+    };
+  }, [open]);
+  return (
+    <div className="hdr__more" ref={ref}>
+      <button
+        type="button"
+        className="hdr__more-btn"
+        aria-label={label}
+        title="More"
+        aria-haspopup="true"
+        aria-expanded={open}
+        aria-controls={panelId}
+        onClick={() => setOpen((o) => !o)}
+      >
+        <span aria-hidden="true">⋯</span>
+      </button>
+      <div
+        id={panelId}
+        className="hdr__more-panel"
+        role="group"
+        aria-label={label}
+        hidden={!open}
+        onClick={(e) => {
+          // Run the action, then get out of the way (the autosave chip included).
+          if ((e.target as HTMLElement).closest('button')) setOpen(false);
+        }}
+      >
+        {children}
+      </div>
+    </div>
   );
 }
