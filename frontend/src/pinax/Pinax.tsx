@@ -6,6 +6,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } fro
 import { ConfirmDialog } from '../components/ConfirmDialog';
 import { EditorHeader } from '../components/EditorHeader';
 import { choosePdfTarget } from '../lib/fileAccess';
+import { useCompact } from '../lib/mobile';
 import { useDocSession } from '../lib/session';
 import { useToast } from '../lib/toast';
 import type { EditorProps } from '../lib/types';
@@ -159,6 +160,12 @@ function PinaxEditor({ doc, onExit, loaded }: EditorProps & { loaded: Loaded }) 
   const [busy, setBusy] = useState<string | null>(null);
   const [confirmLeave, setConfirmLeave] = useState(false);
   const [notice, setNotice] = useState(doc.notice ?? '');
+  const compact = useCompact();
+  // The toolbar folds away to the Slides group; on a phone the speaker notes start folded.
+  const [toolsOpen, setToolsOpen] = useState(true);
+  const [notesOpen, setNotesOpen] = useState<boolean | null>(null);
+  const notesShown = notesOpen ?? !compact;
+  const [stripOpen, setStripOpen] = useState(true);
   const [, setTick] = useState(0);
   const textApi = useRef<TextEditorApi | null>(null);
   const clipboard = useRef<SlideElement[]>([]);
@@ -722,8 +729,23 @@ function PinaxEditor({ doc, onExit, loaded }: EditorProps & { loaded: Loaded }) 
           </button>
         </div>
       )}
-      <div className="px-toolbar" role="toolbar" aria-label="Presentation tools" onMouseDown={(e) => editing && e.target instanceof HTMLButtonElement && e.preventDefault()}>
-        <Group label="Slides">
+      <div
+        className={`px-toolbar ${compact ? 'px-toolbar--compact' : ''} ${toolsOpen ? '' : 'px-toolbar--collapsed'}`}
+        role="toolbar"
+        aria-label="Presentation tools"
+        onMouseDown={(e) => editing && e.target instanceof HTMLButtonElement && e.preventDefault()}
+      >
+        <button
+          type="button"
+          className="px-tb px-tb-fold"
+          aria-expanded={toolsOpen}
+          aria-label={toolsOpen ? 'Hide the toolbar' : 'Show the toolbar'}
+          title={toolsOpen ? 'Hide the toolbar' : 'Show the toolbar'}
+          onClick={() => setToolsOpen((o) => !o)}
+        >
+          <span aria-hidden="true">{toolsOpen ? '▴' : '▾'}</span>
+        </button>
+        <Group label="Slides" keep>
           <Menu label="New slide" title="Add a slide after this one">
             {deck.layoutOrder.map((p) => (
               <button key={p} type="button" onClick={() => addSlide(p)}>
@@ -737,6 +759,34 @@ function PinaxEditor({ doc, onExit, loaded }: EditorProps & { loaded: Loaded }) 
           <button type="button" className="px-tb" onClick={hist.redo} disabled={!hist.canRedo} title="Redo (Ctrl+Y)" aria-label="Redo">
             ↷
           </button>
+          <button
+            type="button"
+            className={`px-tb ${stripOpen ? 'px-tb--on' : ''}`}
+            aria-pressed={stripOpen}
+            onClick={() => setStripOpen((o) => !o)}
+            title={stripOpen ? 'Hide the slide thumbnails' : 'Show the slide thumbnails'}
+            aria-label="Slide thumbnails"
+          >
+            <span aria-hidden="true">▤</span>
+          </button>
+          {/* The sorter's hover tools and drag-to-reorder, for fingers and keyboards. */}
+          <Menu label="Slide" title="Duplicate, hide, delete or move this slide" disabled={!slide}>
+            <button type="button" role="menuitem" onClick={() => dupSlide(index)}>
+              Duplicate slide
+            </button>
+            <button type="button" role="menuitem" onClick={() => toggleHidden(index)}>
+              {slide?.hidden ? 'Show slide' : 'Hide slide'}
+            </button>
+            <button type="button" role="menuitem" disabled={index <= 0} onClick={() => moveSlide(index, index - 1)}>
+              Move slide up
+            </button>
+            <button type="button" role="menuitem" disabled={index >= slides.length - 1} onClick={() => moveSlide(index, index + 1)}>
+              Move slide down
+            </button>
+            <button type="button" role="menuitem" disabled={slides.length <= 1} onClick={() => delSlide(index)}>
+              Delete slide
+            </button>
+          </Menu>
         </Group>
         <Group label="Insert">
           <button type="button" className="px-tb px-tb--text" onClick={insertTextBox}>
@@ -1052,7 +1102,7 @@ function PinaxEditor({ doc, onExit, loaded }: EditorProps & { loaded: Loaded }) 
         </Group>
       </div>
 
-      <div className="editor-body px-body">
+      <div className={`editor-body px-body ${stripOpen ? '' : 'px-body--nostrip'}`}>
         {busy && (
           <div className="print-progress" role="status">
             {busy}
@@ -1075,6 +1125,7 @@ function PinaxEditor({ doc, onExit, loaded }: EditorProps & { loaded: Loaded }) 
           onDuplicate={dupSlide}
           onDelete={delSlide}
           onToggleHidden={toggleHidden}
+          thumbWidth={compact ? 112 : undefined}
         />
         <div className="px-main">
           {slide && (
@@ -1091,12 +1142,25 @@ function PinaxEditor({ doc, onExit, loaded }: EditorProps & { loaded: Loaded }) 
               onEditChart={(id) => openChart(id)}
             />
           )}
-          <div className="px-notes">
-            <label htmlFor="px-notes-text" className="px-notes__label">
-              Speaker notes · slide {index + 1} of {slides.length}
-              {slide?.hidden ? ' · hidden in the slideshow' : ''}
-            </label>
+          <div className={`px-notes ${notesShown ? '' : 'px-notes--folded'}`}>
+            <div className="px-notes__head">
+              <label htmlFor="px-notes-text" className="px-notes__label">
+                Speaker notes · slide {index + 1} of {slides.length}
+                {slide?.hidden ? ' · hidden in the slideshow' : ''}
+              </label>
+              <button
+                type="button"
+                className="px-notes__fold"
+                aria-expanded={notesShown}
+                aria-controls="px-notes-text"
+                aria-label={notesShown ? 'Hide speaker notes' : 'Show speaker notes'}
+                onClick={() => setNotesOpen(!notesShown)}
+              >
+                {notesShown ? 'Hide' : 'Notes'}
+              </button>
+            </div>
             <textarea
+              hidden={!notesShown}
               id="px-notes-text"
               className="px-notes__text"
               placeholder={
@@ -1132,9 +1196,9 @@ function PinaxEditor({ doc, onExit, loaded }: EditorProps & { loaded: Loaded }) 
 
 // ---------------------------------------------------------------- small UI pieces
 
-function Group({ label, children }: { label: string; children: ReactNode }) {
+function Group({ label, keep, children }: { label: string; keep?: boolean; children: ReactNode }) {
   return (
-    <div className="px-tb-group" role="group" aria-label={label}>
+    <div className={`px-tb-group ${keep ? 'px-tb-group--keep' : ''}`} role="group" aria-label={label}>
       {children}
     </div>
   );
@@ -1170,9 +1234,13 @@ function Menu({ label, title, disabled, children }: { label: string; title?: str
         {label} ▾
       </button>
       {open && (
-        <div className="px-menu__list" role="menu" onClick={() => setOpen(false)}>
-          {children}
-        </div>
+        <>
+          {/* Phones show menus as a sheet at the bottom; this catches the tap that closes it. */}
+          <div className="px-menu__backdrop" aria-hidden="true" onClick={() => setOpen(false)} />
+          <div className="px-menu__list" role="menu" aria-label={label} onClick={() => setOpen(false)}>
+            {children}
+          </div>
+        </>
       )}
     </div>
   );
@@ -1254,6 +1322,7 @@ function Swatches({
           {glyph}
         </span>
       </button>
+      {open && <div className="px-menu__backdrop" aria-hidden="true" onClick={() => setOpen(false)} />}
       {open && (
         <div className="px-menu__list px-swatches" role="dialog" aria-label={label}>
           <div className="px-swatches__row">

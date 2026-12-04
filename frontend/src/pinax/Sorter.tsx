@@ -1,5 +1,5 @@
 /** The slide list on the left: thumbnails, drag to reorder, quick actions. */
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { Slide } from './model';
 import { SlideView, slidePx, type RenderEnv } from './render';
 
@@ -12,18 +12,26 @@ interface Props {
   onDuplicate(i: number): void;
   onDelete(i: number): void;
   onToggleHidden(i: number): void;
+  /** Thumbnail width in px (smaller in the phone's slide strip). */
+  thumbWidth?: number;
 }
 
 const THUMB_W = 176;
 
-export function Sorter({ env, slides, current, onSelect, onMove, onDuplicate, onDelete, onToggleHidden }: Props) {
+export function Sorter({ env, slides, current, onSelect, onMove, onDuplicate, onDelete, onToggleHidden, thumbWidth = THUMB_W }: Props) {
   const [dragFrom, setDragFrom] = useState<number | null>(null);
   const [dropAt, setDropAt] = useState<number | null>(null);
-  const scale = THUMB_W / slidePx(env.deck).w;
+  const scale = thumbWidth / slidePx(env.deck).w;
   const thumbEnv: RenderEnv = { ...env, mode: 'thumb', editingId: null };
+  // Keep the current slide's thumbnail in sight (it scrolls sideways in the phone's strip).
+  const list = useRef<HTMLOListElement>(null);
+  useEffect(() => {
+    const el = list.current?.children[current] as HTMLElement | undefined;
+    el?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
+  }, [current, slides.length]);
   return (
     <nav className="px-sorter" aria-label="Slides">
-      <ol className="px-sorter__list">
+      <ol className="px-sorter__list" ref={list}>
         {slides.map((s, i) => (
           <li
             key={s.id}

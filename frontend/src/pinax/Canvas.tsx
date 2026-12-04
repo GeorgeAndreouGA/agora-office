@@ -3,9 +3,12 @@
  * move / resize / rotate handles, snapping, and the in-place text editor.
  */
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type Ref } from 'react';
+import { flushSync } from 'react-dom';
+import { fitScale, handlePx, isTap, useTouch } from '../lib/mobile';
 import { playSteps } from './pptx/animation';
 import { type ShapeEl, type Slide, type SlideElement, type TableEl, type TextBody, type Xfrm, EMU_PER_PX, emuToPx, isTextual } from './model';
 import { withXfrm } from './ops';
+import { FIT_VIEW, clampView, isFit, keyboardLift, pinchView, zoomAbout, type Pt, type View } from './zoom';
 import { SlideView, slidePx, type RenderEnv } from './render';
 import { TextEditor, type TextEditorApi } from './TextEditor';
 
@@ -36,7 +39,13 @@ const SNAP_PX = 6;
 
 export function Canvas({ env, slide, selection, setSelection, editing, setEditing, onSlide, textApiRef, onTextSelection, onEditChart }: Props) {
   const wrap = useRef<HTMLDivElement>(null);
-  const [scale, setScale] = useState(0.5);
+  const [fit, setFit] = useState(0.5);
+  const [box, setBox] = useState({ w: 0, h: 0 });
+  // Pinch zoom and pan (touch screens, and Ctrl+wheel / trackpad pinch), and the lift that keeps
+  // the text being typed above the on-screen keyboard.
+  const [view, setViewRaw] = useState<View>(FIT_VIEW);
+  const [lift, setLift] = useState(0);
+  const scale = fit * view.zoom;
   const { w: slideW, h: slideH } = slidePx(env.deck);
   const slideRef = useRef(slide);
   slideRef.current = slide;
@@ -45,8 +54,8 @@ export function Canvas({ env, slide, selection, setSelection, editing, setEditin
     const el = wrap.current;
     if (!el) return;
     const fit = () => {
-      const s = Math.min((el.clientWidth - 48) / slideW, (el.clientHeight - 48) / slideH);
-      setScale(Math.max(0.1, Math.min(s, 2.5)));
+      setFit(fitScale(el.clientWidth, el.clientHeight, slideW, slideH));
+      setBox({ w: el.clientWidth, h: el.clientHeight });
     };
     fit();
     const ro = new ResizeObserver(fit);
@@ -55,6 +64,90 @@ export function Canvas({ env, slide, selection, setSelection, editing, setEditin
   }, [slideW, slideH]);
 
   const gesture = useRef(0);
+  const touch = useTouch();
+
+  const fitted = { w: slideW * fit, h: slideH * fit };
+  const setView = (next: View) => setViewRaw(clampView(next, fitted, box));
+  // The canvas or the fit changed size: keep the view inside the new bounds.
+  useEffect(() => {
+    setViewRaw((v) => clampView(v, { w: slideW * fit, h: slideH * fit }, box));
+  }, [fit, box, slideW, slideH]);
+  const viewRef = useRef(view);
+  viewRef.current = view;
+  const centre = (): Pt => {
+    const r = wrap.current!.getBoundingClientRect();
+    return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
+  };
+
+  /** The one-finger (or mouse) gesture in progress: a move, resize or pan. */
+  const active = useRef<{ moved(): boolean; abort(): void } | null>(null);
+  /** Fingers down on the canvas, and the pinch they make when there are two. */
+  const fingers = useRef(new Map<number, Pt>());
+  const pinch = useRef<{ start: View; ids: [number, number]; from: [Pt, Pt] } | null>(null);
+  useEffect(() => {
+    const onMove = (e: PointerEvent) => {
+      if (!fingers.current.has(e.pointerId)) return;
+      fingers.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      const p = pinch.current;
+      if (!p) return;
+      const a = fingers.current.get(p.ids[0]);
+      const b = fingers.current.get(p.ids[1]);
+      if (a && b) setViewRef.current(pinchView(p.start, p.from, [a, b], centre()));
+    };
+    const onUp = (e: PointerEvent) => {
+      fingers.current.delete(e.pointerId);
+      if (pinch.current?.ids.includes(e.pointerId)) pinch.current = null;
+    };
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp);
+    window.addEventListener('pointercancel', onUp);
+    return () => {
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+      window.removeEventListener('pointercancel', onUp);
+    };
+  }, []);
+  const setViewRef = useRef(setView);
+  setViewRef.current = setView;
+
+  // Ctrl+wheel (and a trackpad pinch, which browsers send as one) zooms about the pointer.
+  useEffect(() => {
+    const el = wrap.current;
+    if (!el) return;
+    const onWheel = (e: WheelEvent) => {
+      if (!e.ctrlKey) return;
+      e.preventDefault();
+      setViewRef.current(zoomAbout(viewRef.current, Math.exp(-e.deltaY * 0.01), { x: e.clientX, y: e.clientY }, centre()));
+    };
+    el.addEventListener('wheel', onWheel, { passive: false });
+    return () => el.removeEventListener('wheel', onWheel);
+  }, []);
+
+  /** One finger on an empty part of a zoomed slide drags the view. */
+  const startPan = (e: React.PointerEvent) => {
+    const start = { x: e.clientX, y: e.clientY };
+    const v0 = viewRef.current;
+    let moved = false;
+    const onMove = (ev: PointerEvent) => {
+      if (ev.pointerId !== e.pointerId) return;
+      const dx = ev.clientX - start.x;
+      const dy = ev.clientY - start.y;
+      if (!moved && Math.hypot(dx, dy) < 3) return;
+      moved = true;
+      setViewRef.current({ zoom: v0.zoom, pan: { x: v0.pan.x + dx, y: v0.pan.y + dy } });
+    };
+    const stop = () => {
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+      window.removeEventListener('pointercancel', onUp);
+      active.current = null;
+    };
+    const onUp = (ev: PointerEvent) => ev.pointerId === e.pointerId && stop();
+    active.current = { moved: () => moved, abort: stop };
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp);
+    window.addEventListener('pointercancel', onUp);
+  };
 
   /** Pointer position in slide px. */
   const toSlide = (e: { clientX: number; clientY: number }) => {
@@ -63,6 +156,11 @@ export function Canvas({ env, slide, selection, setSelection, editing, setEditin
   };
 
   const startMove = (e: React.PointerEvent, id: string) => {
+    // A finger tapping the one object already selected opens it for editing (the touch
+    // stand-in for a double-click); a mouse keeps PowerPoint's double-click.
+    const tapOpens = e.pointerType !== 'mouse' && !e.shiftKey && selection.size === 1 && selection.has(id);
+    const downAt = { x: e.clientX, y: e.clientY, t: e.timeStamp };
+    const downTarget = e.target as HTMLElement;
     const sel = e.shiftKey ? new Set(selection) : selection.has(id) ? new Set(selection) : new Set<string>();
     if (e.shiftKey && sel.has(id)) {
       sel.delete(id);
@@ -77,6 +175,7 @@ export function Canvas({ env, slide, selection, setSelection, editing, setEditin
     let moved = false;
     const others = slide.elements.filter((x) => !sel.has(x.id)).map((x) => x.xfrm);
     const onMove = (ev: PointerEvent) => {
+      if (ev.pointerId !== e.pointerId) return;
       const p = toSlide(ev);
       let dx = p.x - start.x;
       let dy = p.y - start.y;
@@ -112,12 +211,24 @@ export function Canvas({ env, slide, selection, setSelection, editing, setEditin
         group,
       );
     };
-    const onUp = () => {
+    const stop = () => {
       window.removeEventListener('pointermove', onMove);
       window.removeEventListener('pointerup', onUp);
+      window.removeEventListener('pointercancel', onUp);
+      active.current = null;
     };
+    const onUp = (ev: PointerEvent) => {
+      if (ev.pointerId !== e.pointerId) return;
+      stop();
+      if (ev.type === 'pointerup' && tapOpens && !moved && isTap(ev.clientX - downAt.x, ev.clientY - downAt.y, ev.timeStamp - downAt.t)) {
+        // Synchronously, so the text box takes focus inside the tap and the keyboard opens.
+        flushSync(() => openForEditing(id, downTarget));
+      }
+    };
+    active.current = { moved: () => moved, abort: stop };
     window.addEventListener('pointermove', onMove);
     window.addEventListener('pointerup', onUp);
+    window.addEventListener('pointercancel', onUp);
   };
 
   const startHandle = (e: React.PointerEvent, el: SlideElement, handle: Handle) => {
@@ -130,7 +241,16 @@ export function Canvas({ env, slide, selection, setSelection, editing, setEditin
     const rad = (o.rot * Math.PI) / 180;
     const group = `resize-${++gesture.current}`;
     const keepRatio = el.type === 'picture';
+    let moved = false;
+    // A finger's handles are bigger than a small object's middle, so a finger that lands on one
+    // and lifts without dragging taps the object instead (and a little jitter does not resize).
+    const finger = e.pointerType !== 'mouse';
+    const downAt = { x: e.clientX, y: e.clientY, t: e.timeStamp };
+    const downTarget = e.target as HTMLElement;
     const onMove = (ev: PointerEvent) => {
+      if (ev.pointerId !== e.pointerId) return;
+      if (!moved && finger && Math.hypot(ev.clientX - downAt.x, ev.clientY - downAt.y) < 6) return;
+      moved = true;
       const p = toSlide(ev);
       let next: Xfrm;
       if (handle === 'rot') {
@@ -181,21 +301,49 @@ export function Canvas({ env, slide, selection, setSelection, editing, setEditin
       const cur = slideRef.current;
       onSlide({ ...cur, elements: cur.elements.map((x) => (x.id === el.id ? withXfrm(x, next) : x)), changed: true }, group);
     };
-    const onUp = () => {
+    const stop = () => {
       window.removeEventListener('pointermove', onMove);
       window.removeEventListener('pointerup', onUp);
+      window.removeEventListener('pointercancel', onUp);
+      active.current = null;
     };
+    const onUp = (ev: PointerEvent) => {
+      if (ev.pointerId !== e.pointerId) return;
+      stop();
+      if (ev.type === 'pointerup' && finger && !moved && isTap(ev.clientX - downAt.x, ev.clientY - downAt.y, ev.timeStamp - downAt.t)) {
+        flushSync(() => openForEditing(el.id, downTarget));
+      }
+    };
+    active.current = { moved: () => moved, abort: stop };
     window.addEventListener('pointermove', onMove);
     window.addEventListener('pointerup', onUp);
+    window.addEventListener('pointercancel', onUp);
   };
 
   const onPointerDown = (e: React.PointerEvent) => {
+    if (e.pointerType !== 'mouse') {
+      fingers.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      if (fingers.current.size > 2) return;
+      if (fingers.current.size === 2) {
+        // A second finger: pinch, unless the first has already moved something (then the
+        // second finger is ignored, so the move is not half undone).
+        if (active.current?.moved()) return;
+        active.current?.abort();
+        const ids = [...fingers.current.keys()] as [number, number];
+        pinch.current = { start: viewRef.current, ids, from: [fingers.current.get(ids[0])!, fingers.current.get(ids[1])!] };
+        e.preventDefault();
+        return;
+      }
+    }
     if (e.button !== 0) return;
-    if ((e.target as HTMLElement).closest('.px-text-host')) return; // typing in the open text box
+    // A finger landing while another still resizes or moves (and not pinching) is ignored.
+    if (e.pointerType !== 'mouse' && active.current) return;
+    if ((e.target as HTMLElement).closest('.px-text-host, .px-fit')) return; // typing in the open text box
     const target = (e.target as HTMLElement).closest('[data-top]');
     if (!target) {
       if (editing) setEditing(null);
       setSelection(new Set());
+      if (e.pointerType !== 'mouse' && viewRef.current.zoom > 1) startPan(e);
       return;
     }
     const id = target.getAttribute('data-top')!;
@@ -207,11 +355,15 @@ export function Canvas({ env, slide, selection, setSelection, editing, setEditin
   const onDoubleClick = (e: React.MouseEvent) => {
     const target = (e.target as HTMLElement).closest('[data-top]');
     if (!target) return;
-    const id = target.getAttribute('data-top')!;
-    const el = slide.elements.find((x) => x.id === id);
+    openForEditing(target.getAttribute('data-top')!, e.target as HTMLElement);
+  };
+
+  /** Double-click (or a tap on the selected object): edit its text, a table cell, or chart data. */
+  const openForEditing = (id: string, at: HTMLElement) => {
+    const el = slideRef.current.elements.find((x) => x.id === id);
     if (!el) return;
     if (el.type === 'table') {
-      const td = (e.target as HTMLElement).closest('td[data-cell]');
+      const td = at.closest('td[data-cell]');
       const [r, c] = (td?.getAttribute('data-cell') ?? '0,0').split(',').map(Number);
       setSelection(new Set([id]));
       setEditing({ elId: id, cell: [r, c] });
@@ -246,46 +398,85 @@ export function Canvas({ env, slide, selection, setSelection, editing, setEditin
   }, [slide]);
   const editingEl = editing ? slide.elements.find((x) => x.id === editing.elId) : undefined;
 
+  // While typing, keep the top of the text box above the on-screen keyboard.
+  const editKey = editing ? `${editing.elId}:${editing.cell?.join(',') ?? ''}` : '';
+  const liftRef = useRef(lift);
+  liftRef.current = lift;
+  useEffect(() => {
+    if (!editKey) {
+      setLift(0);
+      return;
+    }
+    const vv = window.visualViewport;
+    const check = () => {
+      const host = wrap.current?.querySelector('.px-text-host');
+      if (!host || !wrap.current) return;
+      const h = host.getBoundingClientRect();
+      const c = wrap.current.getBoundingClientRect();
+      const top = Math.max(c.top, vv ? vv.offsetTop : 0);
+      const bottom = Math.min(c.bottom, vv ? vv.offsetTop + vv.height : window.innerHeight);
+      setLift(keyboardLift({ top: h.top, bottom: h.bottom }, { top, bottom }, liftRef.current));
+    };
+    const raf = requestAnimationFrame(check);
+    vv?.addEventListener('resize', check);
+    vv?.addEventListener('scroll', check);
+    return () => {
+      cancelAnimationFrame(raf);
+      vv?.removeEventListener('resize', check);
+      vv?.removeEventListener('scroll', check);
+    };
+  }, [editKey]);
+
   return (
     <div className="px-canvas" ref={wrap} onPointerDown={onPointerDown} onDoubleClick={onDoubleClick}>
-      <SlideView env={{ ...env, editingId: editing ? (editing.cell ? `${editing.elId}:${editing.cell[0]},${editing.cell[1]}` : editing.elId) : null }} slide={slide} scale={scale}>
-        {badges.map((b) => (
-          <span
-            key={b.id}
-            className="px-anim-badge"
-            data-anim-badge={b.id}
-            aria-hidden="true"
-            style={{ left: emuToPx(b.x), top: emuToPx(b.y), fontSize: 11 / scale, padding: `${1 / scale}px ${4 / scale}px`, transform: `translateX(-100%) translateX(${-3 / scale}px)` }}
-          >
-            {b.label}
-          </span>
-        ))}
-        {selected.map((el) => (
-          <SelectionBox key={el.id} el={el} scale={scale} single={selected.length === 1 && !editing} onHandle={(e, h) => startHandle(e, el, h)} />
-        ))}
-        {editingEl && (
-          <TextOverlay
-            // A table's rows or columns changing under the cursor gives the cell new text: start over.
-            key={`${editingEl.id}:${editing?.cell?.join(',') ?? ''}:${editingEl.type === 'table' ? `${editingEl.rows.length}x${editingEl.cols.length}` : ''}`}
-            el={editingEl}
-            cell={editing?.cell}
-            env={env}
-            scale={scale}
-            onSlide={onSlide}
-            slideRef={slideRef}
-            onDone={() => setEditing(null)}
-            textApiRef={textApiRef}
-            onTextSelection={onTextSelection}
-          />
-        )}
-      </SlideView>
+      {!isFit(view) && (
+        <button type="button" className="px-fit" onClick={() => setView(FIT_VIEW)} title="Fit the slide to the window" aria-label="Fit the slide to the window">
+          Fit · {Math.round(view.zoom * 100)}%
+        </button>
+      )}
+      <div className="px-pan" style={view.pan.x || view.pan.y || lift ? { transform: `translate(${view.pan.x}px, ${view.pan.y - lift}px)` } : undefined}>
+        <SlideView env={{ ...env, editingId: editing ? (editing.cell ? `${editing.elId}:${editing.cell[0]},${editing.cell[1]}` : editing.elId) : null }} slide={slide} scale={scale}>
+          {badges.map((b) => (
+            <span
+              key={b.id}
+              className="px-anim-badge"
+              data-anim-badge={b.id}
+              aria-hidden="true"
+              style={{ left: emuToPx(b.x), top: emuToPx(b.y), fontSize: 11 / scale, padding: `${1 / scale}px ${4 / scale}px`, transform: `translateX(-100%) translateX(${-3 / scale}px)` }}
+            >
+              {b.label}
+            </span>
+          ))}
+          {selected.map((el) => (
+            <SelectionBox key={el.id} el={el} scale={scale} touch={touch} single={selected.length === 1 && !editing} onHandle={(e, h) => startHandle(e, el, h)} />
+          ))}
+          {editingEl && (
+            <TextOverlay
+              // A table's rows or columns changing under the cursor gives the cell new text: start over.
+              key={`${editingEl.id}:${editing?.cell?.join(',') ?? ''}:${editingEl.type === 'table' ? `${editingEl.rows.length}x${editingEl.cols.length}` : ''}`}
+              el={editingEl}
+              cell={editing?.cell}
+              env={env}
+              scale={scale}
+              onSlide={onSlide}
+              slideRef={slideRef}
+              onDone={() => setEditing(null)}
+              textApiRef={textApiRef}
+              onTextSelection={onTextSelection}
+            />
+          )}
+        </SlideView>
+      </div>
     </div>
   );
 }
 
-function SelectionBox({ el, scale, single, onHandle }: { el: SlideElement; scale: number; single: boolean; onHandle(e: React.PointerEvent, h: Handle): void }) {
+function SelectionBox({ el, scale, single, touch, onHandle }: { el: SlideElement; scale: number; single: boolean; touch: boolean; onHandle(e: React.PointerEvent, h: Handle): void }) {
   const x = el.xfrm;
-  const hs = 9 / scale;
+  // On a touch screen the handle is a finger-sized invisible target around a small dot, so the
+  // handles of a small object do not cover it.
+  const hs = (touch ? Math.max(36, handlePx(true)) : handlePx(false)) / scale;
+  const dot = touch ? <i className="px-handle__dot" style={{ width: 14 / scale, height: 14 / scale, borderWidth: 1 / scale }} /> : null;
   const style: CSSProperties = {
     left: emuToPx(x.x),
     top: emuToPx(x.y),
@@ -301,13 +492,22 @@ function SelectionBox({ el, scale, single, onHandle }: { el: SlideElement; scale
         handles.map((h) => (
           <span
             key={h}
-            className={`px-handle px-handle--${h}`}
+            className={`px-handle px-handle--${h} ${touch ? 'px-handle--touch' : ''}`}
             style={{ width: hs, height: hs, margin: -hs / 2, borderWidth: 1 / scale }}
             onPointerDown={(e) => onHandle(e, h)}
-          />
+          >
+            {dot}
+          </span>
         ))}
       {single && el.type !== 'table' && (
-        <span className="px-handle px-handle--rot" style={{ width: hs * 1.2, height: hs * 1.2, marginLeft: -hs * 0.6, top: -28 / scale, borderWidth: 1 / scale }} onPointerDown={(e) => onHandle(e, 'rot')} title="Rotate" />
+        <span
+          className={`px-handle px-handle--rot ${touch ? 'px-handle--touch' : ''}`}
+          style={touch ? { width: hs, height: hs, marginLeft: -hs / 2, top: -48 / scale - hs / 2 } : { width: hs * 1.2, height: hs * 1.2, marginLeft: -hs * 0.6, top: -28 / scale, borderWidth: 1 / scale }}
+          onPointerDown={(e) => onHandle(e, 'rot')}
+          title="Rotate"
+        >
+          {dot}
+        </span>
       )}
     </div>
   );

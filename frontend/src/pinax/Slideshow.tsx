@@ -6,6 +6,7 @@
  * them); going back shows the previous slide fully built, as PowerPoint does.
  */
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { swipeDirection } from '../lib/mobile';
 import type { Slide } from './model';
 import { effectFrames, firstStep, playSteps, type PlayStep } from './pptx/animation';
 import { enterAnimation } from './pptx/transition';
@@ -103,6 +104,8 @@ export function Slideshow({ env, slides, start, onClose }: { env: RenderEnv; sli
   }, [atEnd, next, prev, onClose, shown.length, goSlide]);
 
   const cur = shown[pos];
+  const swipe = useRef<{ x: number; y: number; t: number } | null>(null);
+  const swiped = useRef(false);
 
   // The slide being left stays underneath while the new one enters.
   const [leaving, setLeaving] = useState<{ slide: Slide; push: string | null; ms: number } | null>(null);
@@ -178,12 +181,52 @@ export function Slideshow({ env, slides, start, onClose }: { env: RenderEnv; sli
       role="dialog"
       aria-modal="true"
       aria-label={atEnd ? 'End of slide show' : `Slide show, slide ${pos + 1} of ${shown.length}`}
-      onClick={() => (atEnd ? onClose() : next())}
+      onPointerDown={(e) => {
+        if (e.pointerType === 'mouse') return;
+        swipe.current = { x: e.clientX, y: e.clientY, t: e.timeStamp };
+      }}
+      onPointerUp={(e) => {
+        const s = swipe.current;
+        swipe.current = null;
+        if (!s) return;
+        // A swipe left goes on, a swipe right goes back; the click that follows is ignored.
+        const dir = swipeDirection(e.clientX - s.x, e.clientY - s.y, e.timeStamp - s.t);
+        if (!dir) return;
+        swiped.current = true;
+        if (dir === 'prev') prev();
+        else if (atEnd) onClose();
+        else next();
+      }}
+      onPointerCancel={() => {
+        swipe.current = null;
+      }}
+      onClick={() => {
+        if (swiped.current) {
+          swiped.current = false;
+          return;
+        }
+        if (atEnd) onClose();
+        else next();
+      }}
       onContextMenu={(e) => {
         e.preventDefault();
         prev();
       }}
     >
+      <button
+        type="button"
+        className="px-show__close"
+        aria-label="End the slide show"
+        title="End the slide show (Esc)"
+        onPointerDown={(e) => e.stopPropagation()}
+        onPointerUp={(e) => e.stopPropagation()}
+        onClick={(e) => {
+          e.stopPropagation();
+          onClose();
+        }}
+      >
+        ✕
+      </button>
       {cur && !atEnd ? (
         <>
           {leaving && (
@@ -197,7 +240,7 @@ export function Slideshow({ env, slides, start, onClose }: { env: RenderEnv; sli
           </div>
         </>
       ) : (
-        <p className="px-show__end">End of slide show. Click or press Esc to exit.</p>
+        <p className="px-show__end">End of slide show. Click, tap or press Esc to exit.</p>
       )}
     </div>
   );
