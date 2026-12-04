@@ -7,7 +7,7 @@ Ancient Greek look.
 |---|---|
 | **Papyros** (Πάπυρος) | Word editor: styles, tables, images, headers/footers, page setup, **Find & Replace**, **Word count**, one-click **Download PDF**, Print |
 | **Abakion** (Ἀβάκιον) | Excel editor: formulas (worker-thread engine), multiple sheets, formatting, merges, frozen panes, sort, filters (kept in the file with their criteria), Find & Replace (Ctrl+F / Ctrl+H), conditional formatting (highlight rules, colour scales, data bars, icon sets) and data validation (drop-down lists, number/date/length limits, custom formulas), CSV export (displayed values; text that looks like a formula is prefixed with `'` so spreadsheets do not run it) |
-| **Pinax** (Πίναξ) | PowerPoint editor: opens and saves real `.pptx`; text, shapes, pictures, table text, **align, distribute, rotate, flip, group** (Ctrl+G), **insert tables and add or delete rows and columns**, **Find & Replace** (Ctrl+H, slides and notes), **slide backgrounds and transitions**, slide sorter, speaker notes, full-screen slideshow, **Download PDF** |
+| **Pinax** (Πίναξ) | PowerPoint editor: opens and saves real `.pptx`; text, shapes, pictures, table text, **align, distribute, rotate, flip, group** (Ctrl+G), **insert tables and add or delete rows and columns**, **Find & Replace** (Ctrl+H, slides and notes), **slide backgrounds and transitions**, **charts** (show, insert, edit data), **entrance animations** played click by click in the slideshow, slide sorter, speaker notes, full-screen slideshow, **Download PDF** |
 | **Hub** | Pick an editor, open a file, or drop one anywhere on the page |
 
 **Documents never leave the browser.** The container is a static file server; files are opened, edited and
@@ -202,9 +202,12 @@ original file: only what you changed is rewritten, so everything Pinax does not 
 | Text in placeholders, text boxes, shapes, table cells | Edit with bold, italic, underline, strike, size, colour, font, alignment, bullets, numbering, list level | Only edited text is rewritten; run and paragraph settings Pinax does not model are kept, and theme colours stay theme colours unless you change them |
 | Common shapes (about 60 presets), custom geometry, lines, connectors, arrowheads | Move, resize, rotate, fill and outline colour, order, duplicate, delete, copy and paste | Only what changed is rewritten |
 | Pictures | Move, resize, rotate, delete; insert PNG, JPEG or GIF (10 MB at most) | Kept; new pictures are added to the file |
-| Groups, tables | Shown; moved and resized as a whole; table cell text editable (rows and columns cannot be added yet) | Kept |
-| Charts, SmartArt, embedded objects, video and audio | Shown as their saved picture or a labelled box; move, resize, delete | Kept untouched |
-| Animations, transitions, comments, sections | Not shown; the slideshow runs without animations | Kept untouched |
+| Groups, tables | Shown; moved and resized as a whole; table cell text editable; rows and columns added and deleted | Kept |
+| Charts | Column, bar, line, area, pie, doughnut and scatter charts are drawn from their data (stacked layouts, labels, legends, series colours); Insert > Chart adds one; Edit data (or a double-click) opens a data sheet for categories, series and values, title, legend and data labels. Other kinds (radar, stock, combination...) are shown as a labelled box | A chart from the file keeps its formatting and kind; only its data, title, legend and labels change, written to a new chart part with an embedded workbook so PowerPoint's Edit Data still works |
+| Animations | Entrance effects Appear, Fade, Fly In (four directions), Wipe (four directions) and Zoom on whole objects: add, remove, start On click / With previous / After previous, speed, order; numbers show beside animated objects; the slideshow plays them click by click | Written as PowerPoint writes them. A slide with other effects (emphasis, exit, motion paths, by paragraph, triggers) keeps them exactly and can't be edited here; effects of deleted objects are dropped so PowerPoint never needs to repair the file |
+| SmartArt, embedded objects, video and audio | Shown as their saved picture or a labelled box; move, resize, delete | Kept untouched |
+| Transitions | Fade, Push, Wipe, Cover, Split, Cut with direction and speed; others are named and kept | Written as PowerPoint writes them |
+| Comments, sections | Not shown | Kept untouched |
 | Slides | Add from any layout, duplicate, delete, drag to reorder, hide | |
 | Speaker notes | Edit (a file with no notes layout keeps notes read-only) | |
 | Masters, layouts, themes | Used for display (placeholders, theme colours and fonts, backgrounds) | Kept |

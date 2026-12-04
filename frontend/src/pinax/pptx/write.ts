@@ -13,8 +13,10 @@ import type { MediaStore } from '../media';
 import type { Deck, DeckState, FrameEl, GroupEl, Paragraph, RunProps, Slide, SlideElement, TableEl, TextBody, Xfrm } from '../model';
 import { CT, PkgWriter, REL, resolveTarget, type Pkg } from './package';
 import { readRunProps } from './read';
+import { plainText } from '../text';
 import { writeTransition } from './transition';
 import { chartWorkbook, chartXml, patchChartXml } from './chart';
+import { placeTiming, pruneTiming, timingXml, type BuildKind } from './animation';
 import type { Color, Fill, Line } from './theme';
 import { NS, attr, esc, insertOrdered, is, kid, kids, make, parseXml, path, removeKids, setAttr } from './xml';
 
@@ -162,6 +164,7 @@ function writeSlide(deck: Deck, w: PkgWriter, slide: Slide, target: string) {
   w.addRel(pkg, target, REL.slideLayout, slide.layout);
 
   const ctx: PatchCtx = { deck, w, target, src, doc, slide, nextId: 2 };
+  const spids = new Map<string, { spid: string; build: BuildKind }>();
 
   const tree = path(root, 'p:cSld', 'p:spTree');
   if (tree) {
@@ -175,7 +178,17 @@ function writeSlide(deck: Deck, w: PkgWriter, slide: Slide, target: string) {
       const node = elementNode(ctx, el);
       if (ext) tree.insertBefore(node, ext);
       else tree.appendChild(node);
+      const spid = node.getElementsByTagNameNS(NS.p, 'cNvPr')[0]?.getAttribute('id');
+      if (spid) spids.set(el.id, { spid, build: buildKind(el) });
     }
+  }
+
+  // Animations: written anew when edited; otherwise kept, less effects on shapes that are gone.
+  if (slide.animationsChanged) {
+    const xml = timingXml(slide.animations, (id) => spids.get(id)?.spid ?? null, (id) => spids.get(id)?.build ?? 'other');
+    placeTiming(root, xml ? importFragment(doc, xml.replace('<p:timing>', `<p:timing xmlns:p="${NS.p}">`)) : null);
+  } else if (tree) {
+    pruneTiming(root, new Set(Array.from(tree.getElementsByTagNameNS(NS.p, 'cNvPr'), (c) => c.getAttribute('id') ?? '')));
   }
 
   if (slide.transitionChanged) writeTransition(root, slide.transition);
@@ -219,6 +232,13 @@ interface PatchCtx {
   doc: Document;
   slide: Slide;
   nextId: number;
+}
+
+/** How PowerPoint lists an element in the animation build list. */
+function buildKind(el: SlideElement): BuildKind {
+  if (el.type === 'shape') return el.connector ? 'other' : plainText(el.text).trim() ? 'text' : 'shape';
+  if (el.type === 'frame' || el.type === 'table') return 'graphic';
+  return 'other';
 }
 
 function maxShapeId(tree: Element): number {

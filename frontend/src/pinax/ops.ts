@@ -44,10 +44,13 @@ export function newSlide(deck: Deck, layoutPart: string): Slide | null {
 }
 
 export function duplicateSlide(slide: Slide): Slide {
+  const ids = new Map(slide.elements.map((e) => [e.id, newId()]));
   return {
     ...slide,
     id: newId('s'),
-    elements: slide.elements.map((e) => ({ ...e, id: newId() })),
+    elements: slide.elements.map((e) => ({ ...e, id: ids.get(e.id)! })),
+    // Animations follow their elements to the copy.
+    animations: slide.animations.flatMap((a) => (ids.has(a.target) ? [{ ...a, target: ids.get(a.target)! }] : [])),
     notesChanged: slide.notes ? true : undefined,
     changed: true,
   };

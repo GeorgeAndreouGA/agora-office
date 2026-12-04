@@ -2,7 +2,8 @@
  * The editing canvas: the current slide fitted to the available space, with selection,
  * move / resize / rotate handles, snapping, and the in-place text editor.
  */
-import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type Ref } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type Ref } from 'react';
+import { playSteps } from './pptx/animation';
 import { type ShapeEl, type Slide, type SlideElement, type TableEl, type TextBody, type Xfrm, EMU_PER_PX, emuToPx, isTextual } from './model';
 import { withXfrm } from './ops';
 import { SlideView, slidePx, type RenderEnv } from './render';
@@ -234,11 +235,31 @@ export function Canvas({ env, slide, selection, setSelection, editing, setEditin
   }, [editing, slide, setEditing]);
 
   const selected = slide.elements.filter((x) => selection.has(x.id));
+  // PowerPoint's animation numbers beside each animated object: its click (0 when it starts with the slide).
+  const badges = useMemo(() => {
+    const els = new Map(slide.elements.map((e) => [e.id, e]));
+    const steps = playSteps(slide.animations.filter((a) => els.has(a.target)));
+    const base = steps[0]?.auto ? 0 : 1;
+    const labels = new Map<string, number[]>();
+    steps.forEach((s, i) => s.effects.forEach((e) => labels.set(e.anim.target, [...(labels.get(e.anim.target) ?? []), i + base])));
+    return [...labels].map(([id, n]) => ({ id, x: els.get(id)!.xfrm.x, y: els.get(id)!.xfrm.y, label: [...new Set(n)].join(', ') }));
+  }, [slide]);
   const editingEl = editing ? slide.elements.find((x) => x.id === editing.elId) : undefined;
 
   return (
     <div className="px-canvas" ref={wrap} onPointerDown={onPointerDown} onDoubleClick={onDoubleClick}>
       <SlideView env={{ ...env, editingId: editing ? (editing.cell ? `${editing.elId}:${editing.cell[0]},${editing.cell[1]}` : editing.elId) : null }} slide={slide} scale={scale}>
+        {badges.map((b) => (
+          <span
+            key={b.id}
+            className="px-anim-badge"
+            data-anim-badge={b.id}
+            aria-hidden="true"
+            style={{ left: emuToPx(b.x), top: emuToPx(b.y), fontSize: 11 / scale, padding: `${1 / scale}px ${4 / scale}px`, transform: `translateX(-100%) translateX(${-3 / scale}px)` }}
+          >
+            {b.label}
+          </span>
+        ))}
         {selected.map((el) => (
           <SelectionBox key={el.id} el={el} scale={scale} single={selected.length === 1 && !editing} onHandle={(e, h) => startHandle(e, el, h)} />
         ))}

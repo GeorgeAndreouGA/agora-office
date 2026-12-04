@@ -303,6 +303,98 @@ def pinax_charts_deck():
     prs.save(os.path.join(FIX, 'features_charts.pptx'))
 
 
+PPT_TIMING_HEAD = ('<p:timing xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main"><p:tnLst><p:par>'
+                   '<p:cTn id="1" dur="indefinite" restart="never" nodeType="tmRoot"><p:childTnLst>'
+                   '<p:seq concurrent="1" nextAc="seek"><p:cTn id="2" dur="indefinite" nodeType="mainSeq"><p:childTnLst>')
+PPT_TIMING_TAIL = ('</p:childTnLst></p:cTn><p:prevCondLst><p:cond evt="onPrev" delay="0"><p:tgtEl><p:sldTgt/></p:tgtEl></p:cond></p:prevCondLst>'
+                   '<p:nextCondLst><p:cond evt="onNext" delay="0"><p:tgtEl><p:sldTgt/></p:tgtEl></p:cond></p:nextCondLst></p:seq>'
+                   '</p:childTnLst></p:cTn></p:par></p:tnLst>')
+
+
+def _fx(n, spid, preset, cls, sub, node, inner, dur=500):
+    """One effect as PowerPoint writes it; n is a running id counter (a list of one int)."""
+    def i():
+        n[0] += 1
+        return n[0]
+    tgt = f'<p:tgtEl><p:spTgt spid="{spid}"/></p:tgtEl>'
+    head = f'<p:par><p:cTn id="{i()}" presetID="{preset}" presetClass="{cls}" presetSubtype="{sub}" fill="hold" grpId="0" nodeType="{node}"><p:stCondLst><p:cond delay="0"/></p:stCondLst><p:childTnLst>'
+    vis = (f'<p:set><p:cBhvr><p:cTn id="{i()}" dur="1" fill="hold"><p:stCondLst><p:cond delay="0"/></p:stCondLst></p:cTn>{tgt}'
+           '<p:attrNameLst><p:attrName>style.visibility</p:attrName></p:attrNameLst></p:cBhvr><p:to><p:strVal val="visible"/></p:to></p:set>')
+    body = ''
+    for kind in inner:
+        if kind == 'vis':
+            body += vis
+        elif kind.startswith('filter:'):
+            body += f'<p:animEffect transition="in" filter="{kind[7:]}"><p:cBhvr><p:cTn id="{i()}" dur="{dur}"/>{tgt}</p:cBhvr></p:animEffect>'
+        elif kind.startswith('fly:'):
+            for attr_, frm, to in (('ppt_x', kind[4:], '#ppt_x'), ('ppt_y', '#ppt_y', '#ppt_y')):
+                body += (f'<p:anim calcmode="lin" valueType="num"><p:cBhvr additive="base"><p:cTn id="{i()}" dur="{dur}" fill="hold"/>{tgt}'
+                         f'<p:attrNameLst><p:attrName>{attr_}</p:attrName></p:attrNameLst></p:cBhvr><p:tavLst><p:tav tm="0"><p:val><p:strVal val="{frm}"/></p:val></p:tav>'
+                         f'<p:tav tm="100000"><p:val><p:strVal val="{to}"/></p:val></p:tav></p:tavLst></p:anim>')
+        elif kind == 'pulse':
+            body += (f'<p:animScale><p:cBhvr><p:cTn id="{i()}" dur="250" autoRev="1" fill="hold"/>{tgt}</p:cBhvr>'
+                     '<p:by x="105000" y="105000"/></p:animScale>')
+    return head + body + '</p:childTnLst></p:cTn></p:par>'
+
+
+def _group(n, subs, auto=False):
+    """A click group: subs is a list of (delay ms, [effect xml])."""
+    n[0] += 1
+    cid = n[0]
+    out = ''
+    for delay, fx in subs:
+        n[0] += 1
+        out += f'<p:par><p:cTn id="{n[0]}" fill="hold"><p:stCondLst><p:cond delay="{delay}"/></p:stCondLst><p:childTnLst>{"".join(fx)}</p:childTnLst></p:cTn></p:par>'
+    begin = '<p:cond evt="onBegin" delay="0"><p:tn val="2"/></p:cond>' if auto else ''
+    return f'<p:par><p:cTn id="{cid}" fill="hold"><p:stCondLst><p:cond delay="indefinite"/>{begin}</p:stCondLst><p:childTnLst>{out}</p:childTnLst></p:cTn></p:par>'
+
+
+def pinax_animations_deck():
+    """Slide 1: Fade on click, then Fly In from the left after it, then Wipe from the top on the next
+    click. Slide 2: an emphasis effect (Pulse) Pinax keeps but cannot edit, and a Fade. Slide 3: no
+    animations."""
+    from pptx import Presentation
+    from pptx.util import Inches
+    from pptx.enum.shapes import MSO_SHAPE
+    from lxml import etree
+    prs = Presentation()
+
+    def boxes(slide, names):
+        out = []
+        for k, name in enumerate(names):
+            sh = slide.shapes.add_shape(MSO_SHAPE.RECTANGLE, Inches(0.5 + 3 * k), Inches(3), Inches(2.5), Inches(1.5))
+            sh.text_frame.text = name
+            out.append(sh.shape_id)
+        return out
+
+    def put(slide, xml):
+        slide._element.append(etree.fromstring(xml))
+
+    s = prs.slides.add_slide(prs.slide_layouts[5])
+    s.shapes.title.text = 'Animated'
+    a, b, c = boxes(s, ['Alpha', 'Beta', 'Gamma'])
+    n = [2]
+    g1 = _group(n, [(0, [_fx(n, a, 10, 'entr', 0, 'clickEffect', ['vis', 'filter:fade'])]),
+                    (500, [_fx(n, b, 2, 'entr', 8, 'afterEffect', ['vis', 'fly:0-#ppt_w/2'])])])
+    g2 = _group(n, [(0, [_fx(n, c, 22, 'entr', 1, 'clickEffect', ['vis', 'filter:wipe(down)'])])])
+    put(s, PPT_TIMING_HEAD + g1 + g2 + PPT_TIMING_TAIL +
+        f'<p:bldLst><p:bldP spid="{a}" grpId="0" animBg="1"/><p:bldP spid="{b}" grpId="0" animBg="1"/><p:bldP spid="{c}" grpId="0" animBg="1"/></p:bldLst></p:timing>')
+
+    s = prs.slides.add_slide(prs.slide_layouts[5])
+    s.shapes.title.text = 'Kept'
+    d, e = boxes(s, ['Pulse', 'Fades'])
+    n = [2]
+    g1 = _group(n, [(0, [_fx(n, d, 26, 'emph', 0, 'clickEffect', ['pulse'])])])
+    g2 = _group(n, [(0, [_fx(n, e, 10, 'entr', 0, 'clickEffect', ['vis', 'filter:fade'])])])
+    put(s, PPT_TIMING_HEAD + g1 + g2 + PPT_TIMING_TAIL +
+        f'<p:bldLst><p:bldP spid="{d}" grpId="0" animBg="1"/><p:bldP spid="{e}" grpId="0" animBg="1"/></p:bldLst></p:timing>')
+
+    s = prs.slides.add_slide(prs.slide_layouts[5])
+    s.shapes.title.text = 'Plain'
+    boxes(s, ['One', 'Two'])
+    prs.save(os.path.join(FIX, 'features_animations.pptx'))
+
+
 if __name__ == '__main__':
     filters_workbook()
     cf_dv_workbook()
@@ -313,4 +405,5 @@ if __name__ == '__main__':
     pinax_find_deck()
     pinax_design_deck()
     pinax_charts_deck()
+    pinax_animations_deck()
     print('feature fixtures written to', FIX)

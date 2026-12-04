@@ -6,7 +6,7 @@ Run with the app served at BASE (same as tests/e2e.py), after tests/make_feature
   python3 tests/features_e2e.py http://127.0.0.1:8090/something/ [section ...]
 
 Sections: excel-data (sort, filter, find & replace), excel-rules (conditional formatting and
-data validation), excel-links (hyperlinks and notes), word-find (Find & Replace and Word Count in Papyros), pinax-arrange (align, rotate, group), pinax-tables (insert table, rows and columns), pinax-find (Find & Replace in Pinax), pinax-design (backgrounds and transitions), pinax-charts (show, insert and edit charts). With no section names, all run.
+data validation), excel-links (hyperlinks and notes), word-find (Find & Replace and Word Count in Papyros), pinax-arrange (align, rotate, group), pinax-tables (insert table, rows and columns), pinax-find (Find & Replace in Pinax), pinax-design (backgrounds and transitions), pinax-charts (show, insert and edit charts), pinax-animations (entrance effects and playing them). With no section names, all run.
 Each saved file is re-read with openpyxl / python-docx / python-pptx, so what is checked is what
 Office will open, not just what the editor shows.
 """
@@ -1136,6 +1136,192 @@ def pinax_charts(browser):
         check(os.path.exists(path[:-5] + '.pdf'), f'LibreOffice opens the deck with charts ({r.returncode})')
 
 
+def pinax_animations(browser):
+    """Entrance animations read from PowerPoint, edited, played click by click, and saved."""
+    print('--- PowerPoint: animations ---')
+    ctx, page = new_page(browser)
+    open_fixture(page, 'features_animations.pptx')
+    page.locator('.hdr__app', has_text='Pinax').wait_for(timeout=20000)
+    page.locator('.px-canvas .px-slide').wait_for(timeout=20000)
+    page.wait_for_timeout(800)
+    tb = page.locator('.px-toolbar')
+    thumbs = page.locator('.px-thumb__btn')
+    canvas = page.locator('.px-canvas')
+
+    def badges():
+        return canvas.locator('[data-anim-badge]').evaluate_all('es => es.map(e => e.textContent)')
+
+    def pick(text):
+        canvas.locator('.px-slide [data-top]', has_text=text).first.click()
+        page.wait_for_timeout(150)
+
+    def anim_menu():
+        return tb.locator('button[aria-haspopup="menu"]', has_text='Animation:').first
+
+    def options():
+        return tb.locator('button[aria-haspopup="menu"]', has_text='Animation options').first
+
+    def choose(menu, label):
+        menu.click()
+        tb.get_by_role('menuitemradio', name=label, exact=True).click()
+        page.wait_for_timeout(200)
+
+    def checked(menu, label):
+        menu.click()
+        on = tb.get_by_role('menuitemradio', name=label, exact=True).get_attribute('aria-checked') == 'true'
+        menu.click()
+        return on
+
+    def go(i):
+        thumbs.nth(i).click()
+        page.wait_for_timeout(300)
+
+    check(badges() == ['1', '1', '2'], f'animation numbers show beside the objects ({badges()})')
+    check(anim_menu().is_disabled(), 'the animation menu needs one selected object')
+    pick('Alpha')
+    check('Animation: Fade' in anim_menu().inner_text(), 'a Fade from PowerPoint is read')
+    pick('Beta')
+    check('Animation: Fly In' in anim_menu().inner_text() and checked(options(), 'From left') and checked(options(), 'After previous'), 'Fly In from the left, after the previous, is read')
+    pick('Gamma')
+    check('Animation: Wipe' in anim_menu().inner_text() and checked(options(), 'From top'), 'Wipe from the top is read')
+
+    # The slideshow plays them click by click.
+    page.keyboard.press('Escape')
+    go(0)
+    page.keyboard.press('F5')
+    page.locator('.px-show').wait_for(timeout=5000)
+    page.wait_for_timeout(300)
+    cur = page.locator('.px-show__layer--cur')
+
+    def vis():
+        return ''.join(cur.locator('[data-top]').evaluate_all("es => es.map(e => getComputedStyle(e).visibility === 'visible' ? 'v' : 'h')"))
+
+    check(cur.get_attribute('data-steps') == '2' and vis() == 'vhhh', f'animated objects wait for their click ({vis()})')
+    page.keyboard.press('ArrowRight')
+    page.wait_for_timeout(80)
+    running = page.evaluate("document.querySelectorAll('.px-show__layer--cur [data-top]')[2].getAnimations().length")
+    check(vis() == 'vvvh' and running == 1, f'a click plays the fade and the fly in after it ({vis()}, {running})')
+    page.wait_for_timeout(1300)
+    check(page.evaluate("document.getAnimations().length") == 0, 'the effects finish')
+    page.keyboard.press('ArrowRight')
+    page.wait_for_timeout(80)
+    check(vis() == 'vvvv' and cur.get_attribute('data-step') == '2', 'the next click plays the wipe')
+    page.keyboard.press('ArrowLeft')
+    page.wait_for_timeout(80)
+    check(vis() == 'vvvh', 'going back undoes the last click')
+    page.keyboard.press('ArrowRight')
+    page.keyboard.press('ArrowRight')
+    page.wait_for_timeout(300)
+    check(page.locator('.px-show__layer--cur').get_attribute('data-step') == '0', 'after the last effect, the next slide comes')
+    page.keyboard.press('ArrowLeft')
+    page.wait_for_timeout(300)
+    check(vis() == 'vvvv', 'going back to a slide shows it fully built')
+    page.keyboard.press('Escape')
+    page.wait_for_timeout(300)
+
+    # Edit them.
+    go(0)
+    pick('Gamma')
+    choose(anim_menu(), 'Zoom')
+    choose(options(), 'With previous')
+    check(badges() == ['1', '1', '1'], f'With previous joins the click before ({badges()})')
+    choose(options(), 'Slow (2 s)')
+    options().click()
+    tb.get_by_role('button', name='Move earlier').click()
+    page.wait_for_timeout(200)
+    pick('Animated')
+    choose(anim_menu(), 'Appear')
+    check(badges() == ['1', '1', '1', '2'], f'a new effect is added on its own click ({badges()})')
+    page.keyboard.press('Control+z')
+    page.wait_for_timeout(200)
+    check(badges() == ['1', '1', '1'], 'undo removes it')
+    page.keyboard.press('Control+y')
+    page.wait_for_timeout(200)
+    pick('Alpha')
+    choose(anim_menu(), 'None')
+    check(len(badges()) == 3, f'None removes an effect ({badges()})')
+    pick('Gamma')
+    choose(options(), 'On click')
+    check(badges() == ['1', '1', '2'], f'the numbers follow the new order ({badges()})')
+
+    # A slide with effects Pinax cannot edit keeps them.
+    go(1)
+    pick('Pulse')
+    check(anim_menu().is_disabled() and "can't edit" in (anim_menu().get_attribute('title') or ''), 'animations Pinax cannot edit are locked, with a reason')
+    pick('Fades')
+    page.keyboard.press('Delete')
+    page.wait_for_timeout(200)
+
+    # A slide that starts with an effect plays it as the slide appears.
+    go(2)
+    pick('One')
+    choose(anim_menu(), 'Fly In')
+    choose(options(), 'From right')
+    choose(options(), 'After previous')
+    check(badges() == ['0'], f'an effect that does not wait for a click is number 0 ({badges()})')
+    page.keyboard.press('Shift+F5')
+    page.locator('.px-show').wait_for(timeout=5000)
+    page.wait_for_timeout(100)
+    check(page.locator('.px-show__layer--cur').get_attribute('data-step') == '1', 'it plays without a click')
+    page.keyboard.press('Escape')
+    page.wait_for_timeout(300)
+
+    # Duplicating a slide keeps its animations; deleting an animated object drops its effect.
+    thumbs.nth(0).hover()
+    page.get_by_role('button', name='Duplicate slide 1').click()
+    page.wait_for_timeout(300)
+    check(len(badges()) == 3, f'a duplicated slide keeps its animations ({badges()})')
+    pick('Beta')
+    page.keyboard.press('Delete')
+    page.wait_for_timeout(200)
+    check(len(badges()) == 2, 'deleting an animated object removes its number')
+
+    path = save(page, 'animations.pptx')
+    z = zipfile.ZipFile(path)
+    from pptx import Presentation
+    prs = Presentation(path)
+    # In show order (a duplicate gets a new part name; python-pptx renames parts as it loads, so read the zip).
+    rels = dict(re.findall(r'Id="(rId\d+)"[^>]*Target="(slides/[^"]+)"', z.read('ppt/_rels/presentation.xml.rels').decode()))
+    rels.update({k: v for v, k in re.findall(r'Target="(slides/[^"]+)"[^>]*Id="(rId\d+)"', z.read('ppt/_rels/presentation.xml.rels').decode())})
+    order = re.findall(r'<p:sldId [^>]*r:id="(rId\d+)"', z.read('ppt/presentation.xml').decode())
+    x = {i + 1: z.read('ppt/' + rels[r]).decode() for i, r in enumerate(order)}
+    ids = [{sh.text_frame.text if sh.has_text_frame else '': str(sh.shape_id) for sh in s.shapes} for s in prs.slides]
+    s1 = x[1]
+    check('presetID="53"' in s1 and 'presetID="2" presetClass="entr" presetSubtype="8"' in s1, 'Zoom and Fly In are saved with their presets')
+    check(f'spid="{ids[0]["Alpha"]}"' not in s1.split('<p:timing')[1], 'a removed effect is gone from the timing')
+    check('dur="2000"' in s1, 'the slow speed is saved')
+    gamma, beta = s1.find(f'<p:spTgt spid="{ids[0]["Gamma"]}"'), s1.find(f'<p:spTgt spid="{ids[0]["Beta"]}"')
+    check(0 < gamma < beta, 'Move earlier changes the order')
+    check(s1.count('nodeType="clickEffect"') == 2 and s1.count('nodeType="afterEffect"') == 1, 'how each effect starts is saved')
+    s2 = x[2]
+    check(f'spid="{ids[0]["Beta"]}"' not in s2.split('<p:timing')[1] and 'presetID="53"' in s2, 'the duplicate keeps its effects, less the one of its deleted object')
+    s3 = x[3]
+    check('presetClass="emph"' in s3 and 'Fades' not in s3, 'the kept emphasis effect stays; the deleted object is gone')
+    kept_ids = {m for m in re.findall(r'<p:cNvPr id="(\d+)"', s3)}
+    check(set(re.findall(r'spid="(\d+)"', s3)) <= kept_ids, 'kept timing names only shapes that are still there')
+    s4 = x[4]
+    check('evt="onBegin"' in s4 and 'presetSubtype="2"' in s4, 'an effect that starts with the slide is saved, from the right')
+    for i, xml in x.items():
+        if '<p:timing' in xml:
+            check(xml.index('<p:timing') > xml.index('<p:clrMapOvr'), f'slide {i}: the timing comes after the colour mapping')
+            spids = set(re.findall(r'spid="(\d+)"', xml))
+            all_ids = set(re.findall(r'<p:cNvPr id="(\d+)"', xml))
+            check(spids <= all_ids, f'slide {i}: every animated shape exists ({spids - all_ids})')
+
+    open_fixture_path(page, path)
+    page.locator('.px-canvas .px-slide').wait_for(timeout=20000)
+    page.wait_for_timeout(600)
+    check(len(badges()) == 3, f'Pinax reads its own animations back ({badges()})')
+    pick('Gamma')
+    check('Animation: Zoom' in anim_menu().inner_text(), 'with their effects')
+    errs = [e for e in page.errors if 'CSP' not in e]
+    check(not errs, f'no console errors with animations {errs[:3]}')
+    ctx.close()
+    if shutil.which('soffice'):
+        r = subprocess.run(['soffice', '--headless', '--convert-to', 'pdf', '--outdir', OUT, path], capture_output=True, timeout=120)
+        check(os.path.exists(path[:-5] + '.pdf'), f'LibreOffice opens the deck with animations ({r.returncode})')
+
+
 with sync_playwright() as p:
     browser = p.chromium.launch(args=['--no-sandbox'])
     if wanted('excel-data'):
@@ -1156,6 +1342,8 @@ with sync_playwright() as p:
         pinax_design(browser)
     if wanted('pinax-charts'):
         pinax_charts(browser)
+    if wanted('pinax-animations'):
+        pinax_animations(browser)
     browser.close()
 
 print()
