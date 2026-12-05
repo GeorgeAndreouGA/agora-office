@@ -6,7 +6,7 @@ services:
     build:
       context: .
       dockerfile: Dockerfile
-    image: greek-office:1.1.0
+    image: greek-office:1.2.0
     container_name: greek-office
     restart: unless-stopped
     init: false
