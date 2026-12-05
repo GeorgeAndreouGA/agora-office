@@ -60,8 +60,8 @@ Change the local port with `GREEK_PORT=9000 docker compose up -d` (and in the ho
   which fits in 8 GB.
 - **On a faster PC, for the Pi:**
   ```bash
-  docker buildx build --platform linux/arm64 -t greek-office:1.0.0 --load .
-  docker save greek-office:1.0.0 | gzip | ssh pi 'gunzip | docker load'
+  docker buildx build --platform linux/arm64 -t greek-office:1.1.0 --load .
+  docker save greek-office:1.1.0 | gzip | ssh pi 'gunzip | docker load'
   # then on the Pi: docker compose up -d   (no --build)
   ```
   The Node build stage runs natively on the PC (its output is plain static files), so there is no slow
