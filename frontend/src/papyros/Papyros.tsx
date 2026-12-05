@@ -55,11 +55,17 @@ export default function Papyros({ doc, onExit }: EditorProps) {
   const held = useMemo(() => (doc.bytes ? quarantine(doc.bytes) : null), [doc.bytes]);
   // A stable source: a new array identity would make the editor reload the document.
   const source = useMemo(() => held?.bytes ?? ('blank' as const), [held]);
+  // What the hub has to say about this document (a converted PDF), then any set-aside parts.
   const [notice, setNotice] = useState(() =>
-    held?.parts.length
-      ? `Part of this file (${held.parts.join(', ')}) is damaged, so Papyros set it aside. ` +
-        'It is put back unchanged every time you save.'
-      : '',
+    [
+      doc.notice ?? '',
+      held?.parts.length
+        ? `Part of this file (${held.parts.join(', ')}) is damaged, so Papyros set it aside. ` +
+          'It is put back unchanged every time you save.'
+        : '',
+    ]
+      .filter(Boolean)
+      .join(' '),
   );
 
   // Set when the editor refuses to open the file: there is no document, so Save must not pretend.

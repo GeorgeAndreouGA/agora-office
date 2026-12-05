@@ -5,10 +5,10 @@ Ancient Greek look.
 
 | | |
 |---|---|
-| **Papyros** (Πάπυρος) | Word editor: styles, tables, images, headers/footers, page setup, **Find & Replace**, **Word count**, one-click **Download PDF**, Print |
+| **Papyros** (Πάπυρος) | Word editor: styles, tables, images, headers/footers, page setup, **Find & Replace**, **Word count**, one-click **Download PDF**, Print, **PDF to Word** (a PDF becomes an editable Word document) |
 | **Abakion** (Ἀβάκιον) | Excel editor: formulas (worker-thread engine), multiple sheets, formatting, merges, frozen panes, sort, filters (kept in the file with their criteria), Find & Replace (Ctrl+F / Ctrl+H), conditional formatting (highlight rules, colour scales, data bars, icon sets) and data validation (drop-down lists, number/date/length limits, custom formulas), CSV export (displayed values; text that looks like a formula is prefixed with `'` so spreadsheets do not run it) |
 | **Pinax** (Πίναξ) | PowerPoint editor: opens and saves real `.pptx`; text, shapes, pictures, table text, **align, distribute, rotate, flip, group** (Ctrl+G), **insert tables and add or delete rows and columns**, **Find & Replace** (Ctrl+H, slides and notes), **slide backgrounds and transitions**, **charts** (show, insert, edit data), **entrance animations** played click by click in the slideshow, slide sorter, speaker notes, full-screen slideshow, **Download PDF** |
-| **Hub** | Pick an editor, open a file, or drop one anywhere on the page |
+| **Hub** | Pick an editor, open a file, or drop one anywhere on the page; a dropped PDF (or **PDF to Word** on the Papyros card) opens in Papyros as a new Word document |
 | **Phones and tablets** | On a phone the editor header is one row (back, file name, Save, ⋯ More); the other actions and the autosave status are in More. The app keeps to the part of the screen above the on-screen keyboard, and Papyros shrinks the page to the screen width. Abakion switches to a touch workbench on phones and tablets: swipe to scroll, pinch to zoom, double tap a cell to type in a formula bar that sits on the keyboard, and the sheet tools in a bottom panel; Full toolbar (in More) brings the desktop ribbon back without losing edits |
 
 **Documents never leave the browser.** The container is a static file server; files are opened, edited and
@@ -186,6 +186,28 @@ PDFs are built in the browser with pdf-lib; nothing is uploaded and no server co
   vectors; text is placed word by word where the screen put it, with the same font files. Gradients become
   their dominant colour; shadows, 3-D and animations are not drawn.
 
+## PDF to Word
+
+**PDF to Word** on the Papyros card, or a `.pdf` dropped anywhere on the hub, turns a PDF into a new Word
+document and opens it in Papyros. It runs in the tab with PDF.js: nothing is uploaded, and the converter
+(about 1.7 MB, 0.5 MB compressed) is only downloaded the first time someone converts a PDF.
+
+The result is ordinary, flowing Word content, not a copy of the page made of text boxes, so you can type,
+insert lines, Find & Replace and count words as in any document:
+
+- lines are joined back into paragraphs, also across page breaks; larger text becomes Heading 1 to 3;
+- typed numbers and bullets become real Word lists that renumber themselves;
+- bold, italic, superscript and the font (Office names for LibreOffice's look-alike fonts) are kept;
+- pictures are placed where they stood; two-column pages are read one column after the other;
+- running headers, footers and page numbers are left out, and so is text set at an angle (watermarks).
+
+The exact page layout is not kept. Tables become lines with tabs between the cells; colours, links,
+form fields and annotations are not carried over. Scanned pages have no text to read (there is no OCR):
+a PDF made only of scans is refused, and scanned pages inside another PDF come across as pictures.
+Password-protected and damaged PDFs are refused with a message. Up to 1,000 pages and the usual 50 MB file
+limit. Save writes a new `.docx` (Save As the first time); the PDF itself is never changed. A notice above
+the document says what was converted and what was left out.
+
 ---
 
 ## What is supported, honestly
@@ -248,6 +270,8 @@ deploy/host-nginx-subpath.conf  snippet for your host nginx
 frontend/                     React + Vite app
   src/hub/                    the Greek Office hub
   src/papyros/                Word editor, in-browser printing, Word -> PDF painter (docxPdf.ts)
+    pdfImport/                PDF -> Word: extract (PDF.js, in a worker), layout (lines to paragraphs,
+                              headings, lists), docx (writes the .docx)
   src/abakion/                Excel editor, .xlsx <-> Univer conversion, formula worker
   src/pinax/                  PowerPoint editor
     pptx/                     package, theme, reader, writer, built-in template, shape geometry
@@ -287,12 +311,17 @@ python3 tests/make_feature_fixtures.py   # files for the feature checks below
 python3 tests/features_e2e.py https://your-domain/something/   # Office features: sort, filter, find & replace, conditional formatting, validation, links, notes, Word Find & Replace and word count
 python3 tests/mobile_e2e.py   https://your-domain/something/   # phones and tablets: compact header, More menu, Word page fits, touch typing
 python3 tests/abakion_mobile_e2e.py https://your-domain/something/   # Excel on phones and tablets: swipe, pinch, double-tap editing, layout switch
+python3 tests/make_pdf_fixtures.py   # PDFs for the check below (standard library only)
+python3 tests/pdf_import_e2e.py https://your-domain/something/   # PDF to Word: headings, lists, pictures, page breaks, two columns, a Word -> PDF -> Word round trip, refused files
 ```
+
+Set `CHROME=/path/to/chrome` to run `pdf_import_e2e.py` with an installed Chrome or Chromium instead of
+Playwright's own browser. The unit tests need Node 22 or newer, like the build.
 
 The suites check the hub, the gate refusing 15 kinds of hostile file, Word, Excel and PowerPoint
 open/edit/save round-trips verified by opening the saved files (presentations also with LibreOffice),
 chart-workbook protection, Word -> PDF (page count equal to the editor's, text on every page, embedded font
-subsets, pictures, footnotes, page numbers), Pinax PDF export and slideshow, Print of a
+subsets, pictures, footnotes, page numbers), PDF -> Word (real headings and lists, no text boxes), Pinax PDF export and slideshow, Print of a
 multi-page document, the 5-minute autosave, the absence of CSP violations, and that nothing is persisted to
 browser storage.
 
@@ -306,5 +335,6 @@ browser storage.
 ## Licences
 
 App code Apache-2.0. Bundled: docx-editor (Apache-2.0; fonts OFL/GUST), Univer (Apache-2.0), ExcelJS (MIT),
-pdf-lib and @pdf-lib/fontkit (MIT), ProseMirror (MIT), fflate (MIT), React (MIT), Cinzel / Alegreya Sans /
-GFS Didot (OFL-1.1). nginx (BSD-2-Clause).
+pdf-lib and @pdf-lib/fontkit (MIT), PDF.js (Apache-2.0; with its CMaps, the Foxit standard fonts and the
+JBIG2 / OpenJPEG decoders under BSD licences, and Liberation Sans under the Liberation font licence), ProseMirror
+(MIT), fflate (MIT), React (MIT), Cinzel / Alegreya Sans / GFS Didot (OFL-1.1). nginx (BSD-2-Clause).

@@ -48,11 +48,34 @@ export async function pickFile(kinds: DocKind[]): Promise<PickedFile | null> {
   return pickWithInput(kinds);
 }
 
-function pickWithInput(kinds: DocKind[]): Promise<PickedFile | null> {
+/** Ask the person for a PDF to convert. Resolves null when they cancel. */
+export async function pickPdf(): Promise<PickedFile | null> {
+  if (canWriteInPlace && window.showOpenFilePicker) {
+    try {
+      const [handle] = await window.showOpenFilePicker({
+        id: 'greek-open-pdf',
+        multiple: false,
+        excludeAcceptAllOption: true,
+        types: [{ description: 'PDF document (.pdf)', accept: { 'application/pdf': ['.pdf'] } }],
+      });
+      // Conversion makes a new file: the PDF's handle is never written to.
+      return { file: await handle.getFile(), handle: null };
+    } catch (err) {
+      if (isAbort(err)) return null;
+      throw err;
+    }
+  }
+  return pickWithInput('.pdf,application/pdf');
+}
+
+function pickWithInput(kindsOrAccept: DocKind[] | string): Promise<PickedFile | null> {
   return new Promise((resolve) => {
     const input = document.createElement('input');
     input.type = 'file';
-    input.accept = kinds.map((k) => `${KIND_INFO[k].ext},${KIND_INFO[k].mime}`).join(',');
+    input.accept =
+      typeof kindsOrAccept === 'string'
+        ? kindsOrAccept
+        : kindsOrAccept.map((k) => `${KIND_INFO[k].ext},${KIND_INFO[k].mime}`).join(',');
     input.style.display = 'none';
     let settled = false;
     let timer = 0;

@@ -12,8 +12,8 @@ import {
 } from '../components/Ornaments';
 import { type DocKind } from '../lib/config';
 import { preloadEditor } from '../lib/editors';
-import { canWriteInPlace, fileFromDrop, pickFile, type PickedFile } from '../lib/fileAccess';
-import { GateError, gateFile } from '../lib/fileGate';
+import { canWriteInPlace, fileFromDrop, pickFile, pickPdf, type PickedFile } from '../lib/fileAccess';
+import { extensionOf, GateError, gateFile, gatePdf } from '../lib/fileGate';
 import { useToast } from '../lib/toast';
 import type { OpenedDoc } from '../lib/types';
 
@@ -26,13 +26,54 @@ export function Hub({ onOpen }: Props) {
   const toast = useToast();
   const [busy, setBusy] = useState(false);
   const [dragging, setDragging] = useState(false);
+  const [converting, setConverting] = useState<string | null>(null);
   const dragDepth = useRef(0);
   // State is stale inside the long-lived drop listener, so overlap is guarded with a ref.
   const busyRef = useRef(false);
 
+  /** A PDF becomes a new Word document in Papyros. The PDF itself is never written to. */
+  const convert = useCallback(
+    async (picked: PickedFile | null) => {
+      if (!picked || busyRef.current) return;
+      busyRef.current = true;
+      setBusy(true);
+      setConverting('Reading the PDF…');
+      preloadEditor('docx');
+      try {
+        const pdf = await gatePdf(picked.file);
+        let mod: typeof import('../papyros/pdfImport');
+        try {
+          mod = await import('../papyros/pdfImport');
+        } catch {
+          throw new GateError('The PDF converter could not be loaded. Check the connection and try again.');
+        }
+        try {
+          const result = await mod.convertPdf(pdf.bytes, pdf.name, (done, total) =>
+            setConverting(`Converting page ${done} of ${total}…`),
+          );
+          onOpen({ kind: 'docx', name: result.name, bytes: result.bytes, handle: null, notice: result.notice });
+        } catch (err) {
+          if (err instanceof mod.PdfImportError) throw new GateError(err.message);
+          throw err;
+        }
+      } catch (err) {
+        toast.show(err instanceof GateError ? err.message : 'That PDF could not be converted.', 'error');
+      } finally {
+        busyRef.current = false;
+        setBusy(false);
+        setConverting(null);
+      }
+    },
+    [onOpen, toast],
+  );
+
   const admit = useCallback(
     async (picked: PickedFile | null, expected?: DocKind) => {
       if (!picked || busyRef.current) return;
+      if (!expected && extensionOf(picked.file.name) === '.pdf') {
+        await convert(picked);
+        return;
+      }
       busyRef.current = true;
       setBusy(true);
       try {
@@ -59,8 +100,17 @@ export function Hub({ onOpen }: Props) {
         setBusy(false);
       }
     },
-    [onOpen, toast],
+    [onOpen, toast, convert],
   );
+
+  const openPdf = useCallback(async () => {
+    preloadEditor('docx');
+    try {
+      await convert(await pickPdf());
+    } catch {
+      toast.show('The file picker could not be opened.', 'error');
+    }
+  }, [convert, toast]);
 
   const openKind = useCallback(
     async (kind: DocKind) => {
@@ -130,6 +180,11 @@ export function Hub({ onOpen }: Props) {
 
   return (
     <div className={`hub ${dragging ? 'hub--dragging' : ''}`} aria-busy={busy}>
+      {converting && (
+        <div className="print-progress hub__progress" role="status">
+          {converting}
+        </div>
+      )}
       <header className="hub__top">
         <div className="brand">
           <span className="brand__greek" lang="el">
@@ -174,7 +229,7 @@ export function Hub({ onOpen }: Props) {
             </div>
             <p className="card__text">
               Write and format .docx files: styles, tables, images, headers and page layout, saved back as a real Word
-              file.
+              file. A PDF can be turned into a Word document you can edit.
             </p>
             <div className="card__actions">
               <button type="button" className="btn btn--docx btn--lg" disabled={busy} onClick={() => void openKind('docx')}>
@@ -182,6 +237,15 @@ export function Hub({ onOpen }: Props) {
               </button>
               <button type="button" className="btn btn--outline-docx btn--lg" disabled={busy} onClick={() => newDoc('docx')}>
                 New document
+              </button>
+              <button
+                type="button"
+                className="btn btn--outline-docx btn--lg"
+                disabled={busy}
+                onClick={() => void openPdf()}
+                title="Convert a PDF to an editable Word document"
+              >
+                PDF to Word
               </button>
             </div>
           </article>
@@ -251,10 +315,12 @@ export function Hub({ onOpen }: Props) {
 
         <section className="drop" aria-label="Drop a file">
           <DropIcon />
-          <p className="drop__title">{dragging ? 'Release to open' : 'Drop a .docx, .xlsx or .pptx anywhere on this page'}</p>
+          <p className="drop__title">
+            {dragging ? 'Release to open' : 'Drop a .docx, .xlsx, .pptx or .pdf anywhere on this page'}
+          </p>
           <p className="drop__hint">
-            Only Word (.docx), Excel (.xlsx) and PowerPoint (.pptx) files are accepted. Macro files and
-            password-protected files are refused.
+            Word (.docx), Excel (.xlsx) and PowerPoint (.pptx) files open as they are; a PDF is converted to a Word
+            document you can edit. Macro files and password-protected files are refused.
           </p>
         </section>
 

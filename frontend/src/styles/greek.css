@@ -772,6 +772,19 @@ body {
   color: var(--marble);
   box-shadow: 0 8px 24px rgba(27, 23, 18, 0.3);
 }
+/* Converting a PDF on the hub: stays in view while the page scrolls. */
+.hub__progress {
+  position: fixed;
+  top: 16px;
+  max-width: calc(100vw - 32px);
+}
+/* On a phone the header has no room beside the title: show it at the foot of the screen. */
+@media (max-width: 640px) {
+  .hub__progress {
+    top: auto;
+    bottom: calc(16px + env(safe-area-inset-bottom, 0px));
+  }
+}
 
 .editor-notice {
   display: flex;

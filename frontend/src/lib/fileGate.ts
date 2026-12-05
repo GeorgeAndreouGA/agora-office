@@ -268,6 +268,28 @@ export async function gateFile(file: File, expected?: DocKind): Promise<GatedFil
   return { kind: extKind, name, bytes, lossyParts };
 }
 
+export interface GatedPdf {
+  name: string;
+  bytes: Uint8Array;
+}
+
+/**
+ * A PDF to convert to Word. Only the name, size and signature are checked here; PDF.js reads the
+ * rest in a worker, never runs the PDF's scripts, and refuses what it cannot parse.
+ */
+export async function gatePdf(file: File): Promise<GatedPdf> {
+  const name = cleanFileName(file.name);
+  if (extensionOf(name) !== '.pdf') throw new GateError('Only PDF files (.pdf) can be converted to Word.');
+  if (file.size === 0) throw new GateError('This file is empty.');
+  if (file.size > MAX_FILE_BYTES) {
+    throw new GateError(`This file is ${(file.size / 1048576).toFixed(1)} MB. The limit is ${MAX_FILE_BYTES / 1048576} MB.`);
+  }
+  const bytes = new Uint8Array(await file.arrayBuffer());
+  // The signature must come first, though the format allows a little junk before it.
+  if (!strFromU8(bytes.subarray(0, 1024), true).includes('%PDF-')) throw new GateError('This is not a valid PDF file.');
+  return { name, bytes };
+}
+
 /** Structural checks on the package bytes. Throws GateError on any problem; returns the part names. */
 export function inspectPackage(bytes: Uint8Array, kind: DocKind): string[] {
   // Magic bytes
