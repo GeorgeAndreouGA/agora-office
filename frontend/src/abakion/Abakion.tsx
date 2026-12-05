@@ -2,7 +2,7 @@
  * Abakion: the Excel editor. Grid and formula engine from Univer (Apache-2.0),
  * .xlsx reading/writing from ExcelJS (MIT). Everything runs in this tab.
  */
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type * as ExcelJS from 'exceljs';
 import {
   createUniver,
@@ -11,9 +11,16 @@ import {
   LocaleType,
   mergeLocales,
   type FUniver,
+  type IWorkbookData,
   type Univer,
 } from '@univerjs/presets';
-import { UniverSheetsCorePreset } from '@univerjs/preset-sheets-core';
+import {
+  UniverMobileUIPlugin,
+  UniverSheetsCorePreset,
+  UniverSheetsMobileUIPlugin,
+  UniverSheetsUIPlugin,
+  UniverUIPlugin,
+} from '@univerjs/preset-sheets-core';
 import UniverPresetSheetsCoreEnUS from '@univerjs/preset-sheets-core/locales/en-US';
 import { UniverSheetsFilterPreset } from '@univerjs/preset-sheets-filter';
 import UniverPresetSheetsFilterEnUS from '@univerjs/preset-sheets-filter/locales/en-US';
@@ -44,6 +51,17 @@ import { downloadBytes } from '../lib/fileAccess';
 import { useDocSession } from '../lib/session';
 import { useToast } from '../lib/toast';
 import type { EditorProps } from '../lib/types';
+import {
+  canSwitchLayout,
+  DoubleTapDetector,
+  isGridCanvas,
+  otherLayout,
+  pickLayout,
+  readDeviceTraits,
+  type SheetLayout,
+  START_EDITING_BUTTON,
+  toMobilePlugins,
+} from './layout';
 import { captureSheetExtensions, restoreSheetExtensions } from './extensions';
 import { registerSheetFonts } from './fonts';
 import { readSheetDocs, readStylesDoc } from './sheetxml';
@@ -103,6 +121,12 @@ class MemoryStorageService implements ILocalStorageService {
   }
 }
 
+// The touch workbench replaces the desktop one; every other plugin is shared.
+const MOBILE_SWAPS = new Map<unknown, unknown>([
+  [UniverUIPlugin, UniverMobileUIPlugin],
+  [UniverSheetsUIPlugin, UniverSheetsMobileUIPlugin],
+]);
+
 // Mutations that do not represent a user edit (layout, formula bookkeeping, selection).
 const NON_EDIT = /formula\.mutation|calculation|auto-height|set-worksheet-row-auto|selection|scroll|zoom|activate|set-worksheet-active/i;
 const MUTATION = 2;
@@ -156,10 +180,16 @@ export default function Abakion({ doc, onExit }: EditorProps) {
   const markDirtyRef = useRef(session.markDirty);
   markDirtyRef.current = session.markDirty;
 
+  // The workbook to show: read from the file once, then replaced by a snapshot of the live grid
+  // whenever the layout is switched, so switching keeps every edit.
+  const dataRef = useRef<Partial<IWorkbookData> | null>(null);
+  const [prepared, setPrepared] = useState(0);
+  const traits = useMemo(readDeviceTraits, []);
+  const [layout, setLayout] = useState<SheetLayout>(() => pickLayout(traits));
+  const [switching, setSwitching] = useState(false);
+
   useEffect(() => {
     let disposed = false;
-    let univer: Univer | null = null;
-    let worker: Worker | null = null;
     let unregisterFonts: (() => void) | null = null;
 
     (async () => {
@@ -197,8 +227,31 @@ export default function Abakion({ doc, onExit }: EditorProps) {
         return;
       }
       unregisterFonts = unregister;
-      if (!containerRef.current) return;
+      dataRef.current = data;
+      setPrepared((n) => n + 1);
+    })().catch((err: unknown) => {
+      if (disposed) return;
+      setFailure(err instanceof Error ? err.message : String(err));
+      setPhase('error');
+    });
 
+    return () => {
+      disposed = true;
+      dataRef.current = null;
+      unregisterFonts?.();
+    };
+  }, [doc.bytes, doc.name]);
+
+  useEffect(() => {
+    const data = dataRef.current;
+    const container = containerRef.current;
+    if (!prepared || !data || !container) return;
+    let univer: Univer | null = null;
+    let worker: Worker | null = null;
+    try {
+      const mobile = layout === 'mobile';
+      const corePreset = (cfg: Parameters<typeof UniverSheetsCorePreset>[0]) =>
+        mobile ? toMobilePlugins(UniverSheetsCorePreset(cfg), MOBILE_SWAPS) : UniverSheetsCorePreset(cfg);
       worker = new Worker(new URL('./univer.worker.ts', import.meta.url), { type: 'module', name: 'abakion-formula' });
       const created = createUniver({
         locale: LocaleType.EN_US,
@@ -217,12 +270,13 @@ export default function Abakion({ doc, onExit }: EditorProps) {
         theme: oliveTheme,
         override: [[ILocalStorageService, { useClass: MemoryStorageService }]],
         presets: [
-          UniverSheetsCorePreset({
-            container: containerRef.current,
+          corePreset({
+            container,
             workerURL: worker,
             header: true,
             toolbar: true,
-            footer: { sheetBar: true, statisticBar: true, menus: true, zoomSlider: true },
+            // The touch UI has its own sheet bar; the statistics and zoom slider do not fit a phone.
+            footer: mobile ? { sheetBar: true, statisticBar: false, menus: false, zoomSlider: false } : { sheetBar: true, statisticBar: true, menus: true, zoomSlider: true },
           }),
           // Data tools: Sort and Filter (Data tab), Find & Replace (Ctrl+F / Ctrl+H).
           UniverSheetsFilterPreset(),
@@ -247,20 +301,68 @@ export default function Abakion({ doc, onExit }: EditorProps) {
         markDirtyRef.current();
       });
       setPhase('ready');
-    })().catch((err: unknown) => {
-      if (disposed) return;
+    } catch (err) {
       setFailure(err instanceof Error ? err.message : String(err));
       setPhase('error');
-    });
+    }
 
     return () => {
-      disposed = true;
       apiRef.current = null;
-      univer?.dispose();
-      worker?.terminate();
-      unregisterFonts?.();
+      // Univer unmounts its own React root on dispose, which React refuses to do mid-commit.
+      const u = univer;
+      const w = worker;
+      window.setTimeout(() => {
+        u?.dispose();
+        w?.terminate();
+      }, 0);
     };
-  }, [doc.bytes, doc.name]);
+  }, [prepared, layout]);
+
+  // Phones have no double-click: a second tap on the same spot opens the cell editor and keyboard.
+  useEffect(() => {
+    const el = containerRef.current;
+    if (!el || layout !== 'mobile') return;
+    const taps = new DoubleTapDetector();
+    const touch = (e: PointerEvent) => e.pointerType !== 'mouse';
+    const onDown = (e: PointerEvent) => {
+      if (touch(e) && isGridCanvas(e.target)) taps.down(e.pointerId, e.clientX, e.clientY, e.timeStamp);
+    };
+    const onUp = (e: PointerEvent) => {
+      if (!touch(e) || !taps.up(e.pointerId, e.clientX, e.clientY, e.timeStamp)) return;
+      // Clicking Univer's own edit button keeps its focus handling, and the keyboard opens because
+      // this runs inside the user's tap.
+      el.querySelector<HTMLButtonElement>(START_EDITING_BUTTON)?.click();
+    };
+    const onCancel = (e: PointerEvent) => taps.cancel(e.pointerId);
+    // Capture: Univer may stop these events on the canvas.
+    el.addEventListener('pointerdown', onDown, true);
+    el.addEventListener('pointerup', onUp, true);
+    el.addEventListener('pointercancel', onCancel, true);
+    return () => {
+      el.removeEventListener('pointerdown', onDown, true);
+      el.removeEventListener('pointerup', onUp, true);
+      el.removeEventListener('pointercancel', onCancel, true);
+    };
+  }, [layout, prepared]);
+
+  const switchLayout = async () => {
+    const api = apiRef.current;
+    if (!api || switching) return;
+    setSwitching(true);
+    try {
+      const fwb = api.getActiveWorkbook() as (ReturnType<FUniver['getActiveWorkbook']> & { endEditingAsync?: (save?: boolean) => Promise<boolean> }) | null;
+      await fwb?.endEditingAsync?.(true);
+      const snapshot = fwb?.save();
+      if (!snapshot) throw new Error('The workbook is not ready yet.');
+      dataRef.current = snapshot;
+      setPhase('loading');
+      setLayout((l) => otherLayout(l));
+    } catch (err) {
+      toast.show(`Could not switch the layout: ${(err as Error).message}`, 'error');
+    } finally {
+      setSwitching(false);
+    }
+  };
 
   const exportCsv = () => {
     const api = apiRef.current;
@@ -283,9 +385,22 @@ export default function Abakion({ doc, onExit }: EditorProps) {
         session={session}
         onBack={back}
         extraActions={
-          <button type="button" className="btn btn--ghost-dark" onClick={exportCsv} disabled={phase !== 'ready'}>
-            Export CSV
-          </button>
+          <>
+            {canSwitchLayout(traits) && (
+              <button
+                type="button"
+                className="btn btn--ghost-dark"
+                onClick={() => void switchLayout()}
+                disabled={phase !== 'ready' || switching}
+                title={layout === 'mobile' ? 'Show the full toolbar, made for a mouse' : 'Show the touch layout: swipe to scroll, pinch to zoom'}
+              >
+                {layout === 'mobile' ? 'Full toolbar' : 'Touch layout'}
+              </button>
+            )}
+            <button type="button" className="btn btn--ghost-dark" onClick={exportCsv} disabled={phase !== 'ready'}>
+              Export CSV
+            </button>
+          </>
         }
       />
       {session.error && (
@@ -301,7 +416,7 @@ export default function Abakion({ doc, onExit }: EditorProps) {
           </button>
         </div>
       )}
-      <div className="editor-body abakion">
+      <div className={`editor-body abakion abakion--${layout}`}>
         {phase === 'loading' && (
           <div className="loading loading--overlay" role="status">
             <span className="loading__mark" aria-hidden="true" />
@@ -317,7 +432,8 @@ export default function Abakion({ doc, onExit }: EditorProps) {
             </button>
           </div>
         )}
-        <div ref={containerRef} className="abakion__grid" />
+        {/* A new element per layout: Univer leaves its React root behind in the old one. */}
+        <div key={layout} ref={containerRef} className="abakion__grid" />
       </div>
       <ConfirmDialog
         open={confirmLeave}
