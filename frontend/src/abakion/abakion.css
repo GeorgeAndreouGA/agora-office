@@ -8,3 +8,9 @@
   min-height: 0;
   width: 100%;
 }
+/* Touch layout: Univer's edit and tools buttons sit bottom right, where toasts normally land,
+   and its formula bar rides on top of the keyboard. Toasts drop in under the header instead. */
+body:has(.abakion--mobile) .toasts {
+  top: calc(64px + env(safe-area-inset-top));
+  bottom: auto;
+}
