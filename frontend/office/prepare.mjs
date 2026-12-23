@@ -192,15 +192,21 @@ const x2t = 'sdkjs/common/wasm/x2t';
 patch(`${x2t}/x2t.js`, /new URL\(mySrc\)\.search/, 'new URL(mySrc,location.href).search');
 patch(`${x2t}/x2t_helper.js`, /x2t\.wasm\.br'/, "x2t.wasm'");
 // Name the output format: the converter cannot always tell it from the file name (templates,
-// CSV), and CSV also needs to know the encoding (46 = UTF-8) and separator (4 = comma).
+// CSV). CSV and text also need the encoding, and CSV the separator, that the user chose in the
+// dialog (UTF-8 and a comma when there was none).
 patch(
   `${x2t}/x2t_helper.js`,
   /if \(formatFrom\) \{(\s*)pdfData \+= '<m_nFormatFrom>' \+ formatFrom \+ '<\/m_nFormatFrom>\\n';(\s*)\}/,
   "$&\n                    if (obj.formatTo && !pdfData.includes('<m_nFormatTo>')) {\n" +
     "                        pdfData += '<m_nFormatTo>' + Number(obj.formatTo) + '</m_nFormatTo>\\n';\n" +
     "                    }\n" +
+    "                    var text = obj.textOptions || {};\n" +
+    "                    if (targetExt.toLowerCase() === '.csv' || targetExt.toLowerCase() === '.txt') {\n" +
+    "                        pdfData += '<m_nCsvTxtEncoding>' + Number(text.encoding ?? 46) + '</m_nCsvTxtEncoding>\\n';\n" +
+    "                    }\n" +
     "                    if (targetExt.toLowerCase() === '.csv') {\n" +
-    "                        pdfData += '<m_nCsvTxtEncoding>46</m_nCsvTxtEncoding><m_nCsvDelimiter>4</m_nCsvDelimiter>\\n';\n" +
+    "                        pdfData += '<m_nCsvDelimiter>' + Number(text.delimiter ?? (text.delimiterChar ? 0 : 4)) + '</m_nCsvDelimiter>\\n';\n" +
+    "                        if (text.delimiterChar) pdfData += '<m_nCsvDelimiterChar>' + String(text.delimiterChar).replace(/&/g, '&amp;').replace(/</g, '&lt;') + '</m_nCsvDelimiterChar>\\n';\n" +
     "                    }",
 );
 

@@ -41,14 +41,18 @@ interface EditorApi {
 
 interface X2t {
   convertToBin(data: Uint8Array, name: string, ext: string): Promise<unknown>;
-  downloadFile(data: ArrayLike<number> | ArrayBuffer, name: string): void;
+}
+
+interface DownloadOptions {
+  /** Takes the converted file instead of it being downloaded (see office/glue.js). */
+  deliver?(data: ArrayLike<number> | ArrayBuffer): void;
 }
 
 type EditorWindow = Window &
   typeof globalThis & {
     Asc: {
       editor?: EditorApi;
-      asc_CDownloadOptions: new (type: number) => unknown;
+      asc_CDownloadOptions: new (type: number) => DownloadOptions;
       c_oAscFileType: Record<string, number>;
       c_oAscError: { ID: Record<string, number> };
     };
@@ -286,23 +290,22 @@ export async function openEditor(host: HTMLElement, options: FrameOptions, signa
   const capture = async (): Promise<Uint8Array> => {
     const win = frameWindow;
     const editorApi = api;
-    const x2t = win?.AscCommon.x2t;
-    if (!win || !editorApi || !x2t) throw new Error('The editor is closed.');
+    if (!win || !editorApi || !win.AscCommon.x2t) throw new Error('The editor is closed.');
     // A cell being typed in is not in the workbook until the cell editor closes.
     editorApi.asc_closeCellEditor?.();
 
-    const original = x2t.downloadFile;
     let onSaveError: ((id: number) => void) | null = null;
     try {
       return await withTimeout(
         new Promise<Uint8Array>((resolve, reject) => {
-          x2t.downloadFile = (data) => resolve(new Uint8Array(data as ArrayLike<number>).slice());
           onSaveError = (id) => {
             if (id === win.Asc.c_oAscError.ID.ConvertationSaveError) reject(new Error('The file could not be written.'));
           };
           editorApi.asc_registerCallback('asc_onError', onSaveError);
           const type = win.Asc.c_oAscFileType[ext.toUpperCase()];
-          editorApi.asc_DownloadAs(new win.Asc.asc_CDownloadOptions(type as number));
+          const options = new win.Asc.asc_CDownloadOptions(type as number);
+          options.deliver = (data) => resolve(new Uint8Array(data as ArrayLike<number>).slice());
+          editorApi.asc_DownloadAs(options);
           // Mark this exact state as saved, so the next edit reports a change again.
           originalSave?.(true);
         }),
@@ -310,12 +313,11 @@ export async function openEditor(host: HTMLElement, options: FrameOptions, signa
         'Saving took too long.',
       );
     } finally {
-      x2t.downloadFile = original;
       if (onSaveError) editorApi.asc_unregisterCallback?.('asc_onError', onSaveError);
     }
   };
 
-  // Saves run one at a time: they share the converter's download hook.
+  // Saves run one at a time, so a failed conversion is reported to the save it belongs to.
   let queue: Promise<unknown> = Promise.resolve();
   const serialize = () => {
     const next = queue.then(capture, capture);
