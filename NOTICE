@@ -1,0 +1,24 @@
+Greek Office
+Copyright (C) 2026 the Greek Office authors
+
+This program is free software: you can redistribute it and/or modify it under the terms of the
+GNU Affero General Public License, version 3 (AGPL-3.0-only), as published by the Free Software
+Foundation. It is distributed without any warranty. See the LICENSE file.
+
+Source code: https://github.com/GeorgeAndreouGA/agora-office
+
+Parts it is built on:
+
+- Euro-Office Document Server editors (web-apps, sdkjs, converter), AGPL-3.0-only.
+  Based on ONLYOFFICE, Copyright (C) Ascensio System SIA; Copyright (C) Euro-Office contributors.
+  Euro-Office and Greek Office are not affiliated with, endorsed by or sponsored by Ascensio
+  System SIA. ONLYOFFICE is a trademark of Ascensio System SIA. Illustrations and icons are
+  CC BY-SA 4.0. Source: https://github.com/Euro-Office
+  Greek Office changes these files when it builds them (frontend/office/prepare.mjs).
+- The in-page stand-in for the Document Server (frontend/office/glue.js) is derived from
+  @kreijstal/eurooffice (AGPL-3.0-only), which also provides the WebAssembly converter.
+- eval5 (MIT), PDF.js (Apache-2.0, with its CMaps, fonts and image decoders), fflate (MIT),
+  React (MIT), Cinzel / Alegreya Sans / GFS Didot (OFL-1.1), nginx (BSD-2-Clause).
+
+The licence files of the editors, their fonts, dictionaries and bundled libraries are served
+with them, in the licenses/ folder of the editor directory.

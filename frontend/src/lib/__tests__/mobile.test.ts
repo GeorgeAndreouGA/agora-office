@@ -1,19 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import {
-  KEYBOARD_MIN_PX,
-  SWIPE_MAX_MS,
-  SWIPE_MIN_PX,
-  TAP_SLOP_PX,
-  appHeight,
-  canvasMargin,
-  fitScale,
-  handlePx,
-  isTap,
-  keyboardInset,
-  raisesKeyboard,
-  swipeDirection,
-  trackViewport,
-} from '../mobile';
+import { KEYBOARD_MIN_PX, appHeight, keyboardInset, raisesKeyboard, trackViewport } from '../mobile';
 
 describe('keyboardInset', () => {
   it('is 0 with no visual viewport, or a broken one', () => {
@@ -83,64 +69,6 @@ describe('raisesKeyboard', () => {
     expect(raisesKeyboard(make('<button>x</button>'))).toBe(false);
     expect(raisesKeyboard(make('<div contenteditable="false"></div>'))).toBe(false);
     expect(raisesKeyboard(null)).toBe(false);
-  });
-});
-
-describe('swipeDirection', () => {
-  it('reads a left swipe as next and a right swipe as previous', () => {
-    expect(swipeDirection(-120, 10, 200)).toBe('next');
-    expect(swipeDirection(120, -10, 200)).toBe('prev');
-  });
-  it('needs a long enough move', () => {
-    expect(swipeDirection(-(SWIPE_MIN_PX - 1), 0, 100)).toBeNull();
-    expect(swipeDirection(-SWIPE_MIN_PX, 0, 100)).toBe('next');
-  });
-  it('ignores mostly vertical moves', () => {
-    expect(swipeDirection(-80, 60, 100)).toBeNull();
-    expect(swipeDirection(-90, 60, 100)).toBe('next');
-  });
-  it('ignores slow drags and nonsense input', () => {
-    expect(swipeDirection(-200, 0, SWIPE_MAX_MS + 1)).toBeNull();
-    expect(swipeDirection(-200, 0, SWIPE_MAX_MS)).toBe('next');
-    expect(swipeDirection(-200, 0, -1)).toBeNull();
-    expect(swipeDirection(NaN, 0, 100)).toBeNull();
-    expect(swipeDirection(-200, Infinity, 100)).toBeNull();
-  });
-});
-
-describe('isTap', () => {
-  it('accepts a still, quick touch', () => {
-    expect(isTap(0, 0, 80)).toBe(true);
-    expect(isTap(TAP_SLOP_PX, 0, 80)).toBe(true);
-  });
-  it('rejects a drag, a long press, and bad input', () => {
-    expect(isTap(TAP_SLOP_PX, 1, 80)).toBe(false);
-    expect(isTap(0, 0, 501)).toBe(false);
-    expect(isTap(0, 0, 900, 1000)).toBe(true);
-    expect(isTap(0, 0, -5)).toBe(false);
-    expect(isTap(NaN, 0, 10)).toBe(false);
-  });
-});
-
-describe('fitScale and canvasMargin', () => {
-  it('keeps the desktop margin of 48px', () => {
-    expect(canvasMargin(1200)).toBe(48);
-    expect(fitScale(1008, 588, 960, 540)).toBeCloseTo(1, 5);
-  });
-  it('uses thinner margins on tablets and phones', () => {
-    expect(canvasMargin(700)).toBe(24);
-    expect(canvasMargin(390)).toBe(12);
-    expect(fitScale(390, 600, 960, 540)).toBeCloseTo(378 / 960, 5);
-  });
-  it('clamps to a usable range and survives empty boxes and slides', () => {
-    expect(fitScale(10, 10, 960, 540)).toBe(0.1);
-    expect(fitScale(10000, 10000, 960, 540)).toBe(2.5);
-    expect(fitScale(800, 600, 0, 540)).toBe(1);
-    expect(fitScale(800, 600, NaN, 540)).toBe(1);
-  });
-  it('makes handles finger-sized on touch screens', () => {
-    expect(handlePx(true)).toBeGreaterThanOrEqual(20);
-    expect(handlePx(false)).toBe(9);
   });
 });
 

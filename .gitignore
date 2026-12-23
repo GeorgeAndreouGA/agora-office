@@ -8,3 +8,6 @@ tests/out/
 .DS_Store
 
 __pycache__/
+
+# Euro-Office editor assets, produced by office/prepare.mjs
+frontend/public/office/

@@ -1,5 +1,5 @@
 """
-Fixtures for tests/features_e2e.py (Office feature parity checks), built with openpyxl.
+Fixtures with a spread of Office features, used by tests/office_e2e.py. Built with openpyxl.
 
   python3 tests/make_feature_fixtures.py
 """

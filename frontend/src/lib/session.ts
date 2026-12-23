@@ -6,7 +6,7 @@
  * localStorage, IndexedDB or any network API.
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { AUTOSAVE_MS, type DocKind } from './config';
+import { AUTOSAVE_MS, AUTOSAVE_RETRY_MS, type DocKind } from './config';
 import {
   canWriteInPlace,
   ensureExtension,
@@ -43,13 +43,17 @@ interface Options {
   initialHandle: FileSystemFileHandle | null;
   /** Serialise the current document. Called only when saving. */
   serialize: () => Promise<Uint8Array>;
+  /** True while something is half typed, so that autosave does not cut it off. */
+  isBusy?: () => boolean;
   onSaved?: (how: 'save' | 'autosave' | 'saveAs') => void;
 }
 
-export function useDocSession({ kind, initialName, initialHandle, serialize, onSaved }: Options): DocSession {
+export function useDocSession({ kind, initialName, initialHandle, serialize, isBusy, onSaved }: Options): DocSession {
   const handleRef = useRef<FileSystemFileHandle | null>(initialHandle);
   const serializeRef = useRef(serialize);
   serializeRef.current = serialize;
+  const isBusyRef = useRef(isBusy);
+  isBusyRef.current = isBusy;
   const onSavedRef = useRef(onSaved);
   onSavedRef.current = onSaved;
   const dirtyRef = useRef(false);
@@ -181,6 +185,11 @@ export function useDocSession({ kind, initialName, initialHandle, serialize, onS
   useEffect(() => {
     let timer = 0;
     const tick = async () => {
+      if (dirtyRef.current && isBusyRef.current?.()) {
+        patch({ nextAutosaveAt: Date.now() + AUTOSAVE_RETRY_MS });
+        timer = window.setTimeout(tick, AUTOSAVE_RETRY_MS);
+        return;
+      }
       patch({ nextAutosaveAt: Date.now() + AUTOSAVE_MS });
       timer = window.setTimeout(tick, AUTOSAVE_MS);
       if (!dirtyRef.current || savingRef.current) return;

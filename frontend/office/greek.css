@@ -1,0 +1,50 @@
+/*
+ * Greek Office colours for the Euro-Office editors: marble toolbars and one header colour per
+ * app, taken from src/styles/greek.css. Scoped to the light theme so the dark themes under
+ * View > Interface theme stay as they are.
+ */
+/* The strip above the tabs is painted on <html>; the dark themes set their own on <body>. */
+:root {
+  --toolbar-header-document: #a4472a;
+  --toolbar-header-spreadsheet: #4e5b23;
+  --toolbar-header-presentation: #2e5a7c;
+}
+:root body.theme-classic-light {
+  --toolbar-header-document: #a4472a;
+  --toolbar-header-spreadsheet: #4e5b23;
+  --toolbar-header-presentation: #2e5a7c;
+  --background-normal: #fbf8f2;
+  --background-toolbar: #fbf8f2;
+  --background-toolbar-additional: #ede6da;
+  --background-pane: #fbf8f2;
+  --background-notification-popover: #fbf8f2;
+  --canvas-background: #ede6da;
+  --border-toolbar: #d9cfbf;
+  --border-divider: #d9cfbf;
+  --highlight-button-hover: #ede6da;
+  --highlight-button-pressed: #e2d8c5;
+  --background-accent-button: #2e5a7c;
+}
+
+/* Phone editors: one brand colour per app (Android paints the toolbar with it, iOS the icons). */
+html:root {
+  --brand-word: #a4472a;
+  --brand-cell: #4e5b23;
+  --brand-slide: #2e5a7c;
+}
+
+/* Buttons that need a document server this app does not have. */
+#slot-btn-smartpicker,
+#slot-btn-coauthmode,
+#slot-btn-mailrecepients {
+  display: none !important;
+}
+
+/* Euro-Office draws a 6px stripe in its own colours above the ribbon. The Greek Office header
+   above the editor already says which app this is, so the stripe goes. */
+:root body[data-editor-type] #viewport {
+  top: 0 !important;
+}
+:root body[data-editor-type] #viewport::before {
+  display: none !important;
+}

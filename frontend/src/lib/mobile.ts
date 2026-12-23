@@ -1,6 +1,6 @@
 /**
- * Phones and tablets: when the compact layout applies, how much of the screen the on-screen
- * keyboard covers, and touch gestures. The decisions are pure functions so they can be tested
+ * Phones and tablets: when the compact layout applies and how much of the screen the on-screen
+ * keyboard covers. The decisions are pure functions so they can be tested
  * without a device; the hooks and listeners below only feed them numbers.
  */
 import { useSyncExternalStore } from 'react';
@@ -10,9 +10,6 @@ import { useSyncExternalStore } from 'react';
  * sideways by touch (a phone in landscape is wide but has no room for a tall header).
  */
 export const COMPACT_QUERY = '(max-width: 760px), (max-height: 500px) and (pointer: coarse)';
-
-/** True on devices whose main pointer is a finger (no hover, coarse aim). */
-export const TOUCH_QUERY = '(hover: none) and (pointer: coarse)';
 
 function mediaStore(query: string) {
   const mq = () => (typeof window !== 'undefined' && typeof window.matchMedia === 'function' ? window.matchMedia(query) : null);
@@ -28,16 +25,10 @@ function mediaStore(query: string) {
 }
 
 const compactStore = mediaStore(COMPACT_QUERY);
-const touchStore = mediaStore(TOUCH_QUERY);
 
 /** Whether the compact (phone) layout applies now; re-renders when it changes. */
 export function useCompact(): boolean {
   return useSyncExternalStore(compactStore.subscribe, compactStore.get, () => false);
-}
-
-/** Whether the device is driven by touch; re-renders when it changes. */
-export function useTouch(): boolean {
-  return useSyncExternalStore(touchStore.subscribe, touchStore.get, () => false);
 }
 
 // ---------------------------------------------------------------- the on-screen keyboard
@@ -142,49 +133,4 @@ export function trackViewport(win: Window = window): () => void {
     root.style.removeProperty('--kb-inset');
     root.removeAttribute('data-keyboard');
   };
-}
-
-// ---------------------------------------------------------------- gestures
-
-export const SWIPE_MIN_PX = 50;
-export const SWIPE_MAX_MS = 800;
-
-/**
- * A horizontal swipe in the slideshow: finger moving left goes to the next slide, right goes
- * back. Mostly-vertical moves, short moves and slow drags are not swipes.
- */
-export function swipeDirection(dx: number, dy: number, ms: number): 'next' | 'prev' | null {
-  if (![dx, dy, ms].every(Number.isFinite) || ms < 0 || ms > SWIPE_MAX_MS) return null;
-  if (Math.abs(dx) < SWIPE_MIN_PX || Math.abs(dx) < Math.abs(dy) * 1.5) return null;
-  return dx < 0 ? 'next' : 'prev';
-}
-
-/** Movement (CSS px) under which a touch counts as a tap rather than a drag. */
-export const TAP_SLOP_PX = 10;
-
-/** Whether a pointer that went down and up counts as a tap. */
-export function isTap(dx: number, dy: number, ms: number, maxMs = 500): boolean {
-  return Number.isFinite(dx) && Number.isFinite(dy) && ms >= 0 && ms <= maxMs && Math.hypot(dx, dy) <= TAP_SLOP_PX;
-}
-
-/**
- * Margin around the slide on the Pinax canvas: generous on a desktop, thin on a phone so the
- * slide uses the width it has.
- */
-export function canvasMargin(width: number): number {
-  return width < 520 ? 12 : width < 900 ? 24 : 48;
-}
-
-/** Scale that fits a slide into the canvas with the margin, clamped to a usable range. */
-export function fitScale(boxW: number, boxH: number, slideW: number, slideH: number): number {
-  if (!(slideW > 0) || !(slideH > 0)) return 1;
-  const m = canvasMargin(boxW);
-  const s = Math.min((boxW - m) / slideW, (boxH - m) / slideH);
-  if (!Number.isFinite(s)) return 0.1;
-  return Math.max(0.1, Math.min(s, 2.5));
-}
-
-/** Size in screen pixels of a resize handle: finger-sized on touch screens. */
-export function handlePx(touch: boolean): number {
-  return touch ? 22 : 9;
 }

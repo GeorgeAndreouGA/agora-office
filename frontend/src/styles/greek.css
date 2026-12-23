@@ -200,6 +200,11 @@ body {
   color: #c9beae;
   font-size: 14px;
 }
+.hub__legal a {
+  display: inline-block;
+  padding: 4px 0;
+  color: var(--gold-light);
+}
 .brand {
   display: flex;
   flex-wrap: wrap;
@@ -490,6 +495,44 @@ body {
   position: relative;
   flex: 1;
   min-height: 0;
+}
+.editor-notice {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 8px 8px 8px 16px;
+  background: #f6efd9;
+  border-bottom: 1px solid #e3d3a6;
+  color: #5a4a1c;
+  font-size: 15px;
+}
+.editor-notice__close {
+  flex: none;
+  width: 44px;
+  height: 44px;
+  border: none;
+  border-radius: 3px;
+  background: transparent;
+  color: inherit;
+  font-size: 22px;
+  line-height: 1;
+  cursor: pointer;
+}
+.editor-notice__close:hover {
+  background: #ecdfba;
+}
+
+/* The Euro-Office editor frame fills the body under the header. */
+.office-host {
+  position: absolute;
+  inset: 0;
+}
+.office-host iframe {
+  display: block;
+  width: 100%;
+  height: 100%;
+  border: 0;
 }
 .hdr {
   display: flex;
@@ -786,94 +829,6 @@ body {
   }
 }
 
-.editor-notice {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  padding: 8px 8px 8px 16px;
-  background: #f6efd9;
-  border-bottom: 1px solid #e3d3a6;
-  color: #5a4a1c;
-  font-size: 15px;
-}
-.editor-notice__close {
-  flex: none;
-  width: 44px;
-  height: 44px;
-  border: none;
-  border-radius: 3px;
-  background: transparent;
-  color: inherit;
-  font-size: 22px;
-  line-height: 1;
-  cursor: pointer;
-}
-.editor-notice__close:hover {
-  background: #ecdfba;
-}
-
-/* ---------- Find and Replace panel (Papyros FindReplace.tsx, Pinax PinaxFind.tsx) ---------- */
-.find-replace {
-  position: absolute;
-  top: 12px;
-  right: 24px;
-  z-index: 1000;
-  width: min(340px, calc(100% - 32px));
-  display: grid;
-  gap: 6px;
-  padding: 12px 14px 14px;
-  background: #fbf8f2;
-  color: #1b1712;
-  border: 1px solid #c9bca8;
-  border-radius: 8px;
-  box-shadow: 0 10px 30px rgba(27, 23, 18, 0.18);
-  font-size: 14px;
-}
-.find-replace__head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-}
-.find-replace__head h2 {
-  margin: 0;
-  font-size: 15px;
-}
-.find-replace__close {
-  border: 0;
-  background: transparent;
-  font-size: 20px;
-  line-height: 1;
-  cursor: pointer;
-  color: inherit;
-  padding: 2px 6px;
-}
-.find-replace input[type='text'],
-.find-replace input:not([type]) {
-  width: 100%;
-  box-sizing: border-box;
-  padding: 6px 8px;
-  border: 1px solid #c9bca8;
-  border-radius: 4px;
-  background: #fff;
-  font: inherit;
-}
-.find-replace__options {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 4px 14px;
-}
-.find-replace__status {
-  margin: 0;
-  min-height: 1.3em;
-  color: #5c5248;
-}
-.find-replace__actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-}
-
 /* ---------- phones and tablets (see lib/mobile.ts) ---------- */
 html {
   -webkit-text-size-adjust: 100%;
@@ -1038,43 +993,15 @@ html:has(.editor-shell) body {
   textarea {
     font-size: max(16px, 1em);
   }
-  .find-replace {
-    font-size: 16px;
-  }
-  .find-replace__close {
-    min-width: 44px;
-    min-height: 44px;
-  }
-  .find-replace input[type='checkbox'] {
-    width: 20px;
-    height: 20px;
-  }
-  .find-replace__options label {
-    display: inline-flex;
-    align-items: center;
-    gap: 6px;
-    min-height: 36px;
-  }
 }
 
 @media (max-width: 760px) {
-  /* Find and Replace becomes a sheet across the top of the editor. */
-  .find-replace,
-  .papyros .find-replace {
-    top: 8px;
-    left: 8px;
-    right: 8px;
-    width: auto;
-  }
   .confirm {
     max-width: calc(100vw - 24px);
     padding: 20px;
   }
   .confirm__actions .btn {
     flex: 1 1 auto;
-  }
-  .editor-notice {
-    font-size: 14px;
   }
   .hub__main {
     padding: 32px 16px 32px;

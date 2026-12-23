@@ -4,11 +4,13 @@ import type { EditorProps } from './types';
 
 type EditorModule = { default: ComponentType<EditorProps> };
 
-/** Each editor is its own download, fetched only when chosen (or hovered on the hub). */
+const office = () => import('../office/OfficeEditor');
+
+/** The three apps share one editor frame; its files are fetched only when one is opened. */
 export const editorLoaders: Record<DocKind, () => Promise<EditorModule>> = {
-  docx: () => import('../papyros/Papyros'),
-  xlsx: () => import('../abakion/Abakion'),
-  pptx: () => import('../pinax/Pinax'),
+  docx: office,
+  xlsx: office,
+  pptx: office,
 };
 
 export function preloadEditor(kind: DocKind) {
