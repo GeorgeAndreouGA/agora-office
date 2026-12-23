@@ -7,7 +7,9 @@ Content-Security-Policy are part of the test.
 
 Checks: the hub loads; hostile files are refused; Word, Excel and PowerPoint files open and save
 back with their content; new documents can be typed in and saved on a desktop and on a phone;
-saving and autosave write back to the same file; charts can be inserted; each editor exports PDF; nothing is requested from another site, nothing is blocked by the
+saving and autosave write back to the same file, also while a download is being made; every format
+in the download menus arrives, on a desktop and on a phone; charts can be inserted; each editor
+exports PDF; nothing is requested from another site, nothing is blocked by the
 security policy and no document content is left in browser storage. When LibreOffice is
 installed, every saved file is also opened by it as an independent validity check.
 """
@@ -156,6 +158,36 @@ DOWNLOAD_PDF = """() => {
   frame.Asc.editor.asc_DownloadAs(new frame.Asc.asc_CDownloadOptions(frame.Asc.c_oAscFileType.PDF));
 }"""
 PDF_PICTURES = ('rich.docx', 'sample.pptx')
+
+# File > Download as: the format codes each editor offers. Some ask a question first.
+OFFERED = {
+    'docx': ('65', '513', '521', '67', '68', '69'),
+    'xlsx': ('257', '513', '521', '259', '260'),
+    'pptx': ('129', '513', '521', '131'),
+}
+CONFIRM = re.compile(r'^\s*(OK|Ok|Download|Save & Download)\s*$')
+
+# "Download as" and, before the converter is done, the five-minute autosave comes due.
+DOWNLOAD_AND_AUTOSAVE = """(type) => {
+  const frame = document.querySelector('.office-host iframe').contentWindow;
+  frame.__downloads = [];
+  const click = frame.HTMLAnchorElement.prototype.click;
+  frame.HTMLAnchorElement.prototype.click = function () {
+    if (this.download) frame.__downloads.push(this.download);
+    return click.call(this);
+  };
+  const options = new frame.Asc.asc_CDownloadOptions(frame.Asc.c_oAscFileType[type]);
+  if (type === 'CSV') options.asc_setAdvancedOptions(new frame.Asc.asc_CTextOptions(46, 4));
+  frame.Asc.editor.asc_DownloadAs(options);
+  window.__fire(300000);
+}"""
+DOWNLOADS = "() => document.querySelector('.office-host iframe').contentWindow.__downloads"
+CSV_WITH = """([delimiter, char]) => {
+  const frame = document.querySelector('.office-host iframe').contentWindow;
+  const options = new frame.Asc.asc_CDownloadOptions(frame.Asc.c_oAscFileType.CSV);
+  options.asc_setAdvancedOptions(new frame.Asc.asc_CTextOptions(46, delimiter, char));
+  frame.Asc.editor.asc_DownloadAs(options);
+}"""
 
 STORAGE = """async () => ({
   local: Object.entries(localStorage).map(([k, v]) => k + '=' + v).join('\\n'),
@@ -372,8 +404,142 @@ def type_text(session, kind, phone, word, at_end=False):
     time.sleep(2)
 
 
+def is_a(path, ext):
+    """Whether the downloaded file really is of the type its name says."""
+    with open(path, 'rb') as handle:
+        head = handle.read(8)
+    if ext == 'pdf':
+        return head.startswith(b'%PDF-')
+    if ext == 'rtf':
+        return head.startswith(b'{\\rtf')
+    if ext in ('txt', 'csv'):
+        return len(head) > 3 and not head.startswith((b'PK', b'%PDF'))
+    with zipfile.ZipFile(path) as package:
+        if ext in ('odt', 'ods', 'odp'):
+            return b'opendocument' in package.read('mimetype')
+        return '[Content_Types].xml' in package.namelist()
+
+
+def keep(download):
+    name = download.value.suggested_filename
+    path = os.path.join(OUT, 'download-' + name)
+    download.value.save_as(path)
+    return name, is_a(path, name.rsplit('.', 1)[-1])
+
+
+def download_menu(browser, kind):
+    """Every format in File > Download as arrives, and the editor is free again afterwards."""
+    label = f'download {kind}'
+    session = Session(browser, DESKTOP)
+    page = session.page
+    try:
+        session.open_file('sample.' + kind)
+        session.wait_for_editor()
+        editor = page.frame_locator('.office-host iframe').first
+        for code in OFFERED[kind]:
+            editor.locator('a[data-tab="file"]').click()
+            time.sleep(1)
+            editor.locator('#fm-btn-download a, #fm-btn-download').first.click()
+            time.sleep(1)
+            with page.expect_download(timeout=60000) as download:
+                editor.locator(f'.format-item [format="{code}"]').click()
+                for _ in range(3):
+                    time.sleep(1.5)
+                    answer = editor.locator('.asc-window:visible button').filter(has_text=CONFIRM)
+                    if answer.count():
+                        answer.first.click()
+            name, good = keep(download)
+            check(good, f'{label}: {name} (format {code})')
+            time.sleep(1.5)
+            busy = editor.locator('text=/Downloading/').filter(visible=True).count()
+            check(not busy, f'{label}: the editor is free after format {code}')
+    except Exception as error:
+        check(False, f'{label}: {str(error).splitlines()[0]}')
+    session.close(label)
+
+
+def phone_download(browser, kind, choice):
+    """The phone interface's own menu (More > Download, More > Print) hands over a file."""
+    label = f'phone {kind} {choice}'
+    session = Session(browser, dict(PHONE))
+    page = session.page
+    try:
+        session.open_file('sample.' + kind)
+        session.wait_for_editor()
+        editor = page.frame_locator('.office-host iframe').first
+        editor.locator('#btn-settings').click()
+        time.sleep(2)
+        menu = 'Print' if choice == 'Print' else 'Download'
+        with page.expect_download(timeout=60000) as download:
+            editor.locator('li:visible').filter(has_text=re.compile(rf'^\s*{menu}\s*$')).last.click()
+            time.sleep(2)
+            if choice != 'Print':
+                editor.locator('li:visible').filter(has_text=re.compile(rf'^\s*{choice}\s*$')).first.click()
+            for _ in range(3):
+                time.sleep(2)
+                answer = editor.locator('.dialog-button:visible, a.list-button:visible').filter(has_text=CONFIRM)
+                if answer.count():
+                    answer.first.click()
+        name, good = keep(download)
+        check(good, f'{label}: {name}')
+    except Exception as error:
+        check(False, f'{label}: {str(error).splitlines()[0]}')
+    session.close(label)
+
+
+def csv_separator(browser):
+    """The separator chosen in the CSV dialog is the one in the file (Greek Excel wants ";")."""
+    session = Session(browser, DESKTOP)
+    try:
+        session.open_file('sample.xlsx')
+        session.wait_for_editor()
+        for delimiter, char, expected in ((2, None, b';'), (1, None, b'\t'), (None, '|', b'|')):
+            with session.page.expect_download(timeout=60000) as download:
+                session.page.evaluate(CSV_WITH, [delimiter, char])
+            path = os.path.join(OUT, 'separator.csv')
+            download.value.save_as(path)
+            with open(path, 'rb') as handle:
+                first = handle.readline()
+            check(expected.join([b'Goods', b'Amphorae', b'Price']) in first, f'CSV with {expected!r} between cells')
+            time.sleep(1)
+    except Exception as error:
+        check(False, f'CSV separator: {str(error).splitlines()[0]}')
+    session.close('CSV separator')
+
+
+def save_during_download(browser, kind, code):
+    """A save that comes due while a download is being converted must still write the document."""
+    label = f'autosave during a {code} download of a {kind}'
+    session = Session(browser, DESKTOP, writes_files=True)
+    page = session.page
+    try:
+        name = 'sample.' + kind
+        with open(os.path.join(FIXTURES, name), 'rb') as handle:
+            data = base64.b64encode(handle.read()).decode()
+        page.evaluate(FAKE_FILES, [name, data])
+        page.get_by_role('button', name=f'Open .{kind}').click()
+        session.wait_for_editor()
+        if kind == 'pptx':
+            page.mouse.click(695, 445)
+            time.sleep(0.5)
+            page.keyboard.press('End')
+            page.keyboard.type('ZetaTest', delay=40)
+            time.sleep(2)
+        else:
+            type_text(session, kind, False, 'ZetaTest')
+        page.evaluate(DOWNLOAD_AND_AUTOSAVE, code)
+        check('ZetaTest' in written(session, 1), f'{label}: the file still holds the document')
+        time.sleep(3)
+        check(any(n.lower().endswith('.' + code.lower()) for n in page.evaluate(DOWNLOADS)),
+              f'{label}: the download arrives too')
+    except Exception as error:
+        check(False, f'{label}: {str(error).splitlines()[0]}')
+    session.close(label)
+
+
 with sync_playwright() as playwright:
     browser = playwright.chromium.launch()
+    PHONE = playwright.devices['Pixel 7']
 
     print('--- hub and file checks')
     session = Session(browser, DESKTOP)
@@ -430,6 +596,17 @@ with sync_playwright() as playwright:
     print('--- saving back to the file')
     for kind in NEW:
         autosave(browser, kind)
+
+    print('--- saving while a download is converting')
+    for kind, code in (('docx', 'PDF'), ('xlsx', 'CSV'), ('pptx', 'PDF')):
+        save_during_download(browser, kind, code)
+
+    print('--- downloads from the editor menus')
+    csv_separator(browser)
+    for kind in NEW:
+        download_menu(browser, kind)
+    for kind, choice in (('docx', 'PDF'), ('docx', 'TXT'), ('xlsx', 'CSV'), ('pptx', 'PDF'), ('docx', 'Print')):
+        phone_download(browser, kind, choice)
 
     for device in ('desktop', 'phone'):
         for kind in NEW:

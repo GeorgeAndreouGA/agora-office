@@ -288,6 +288,9 @@
     var fileName = AscCommon.GetFileName(request.title);
     var fileExt = AscCommon.GetFileExtension(request.title);
     var source = sourceFor(this, request, container);
+    // Save asks for the bytes itself; anything else is a download. Each conversion keeps its own
+    // destination, so a save and a "Download as" running together never get each other's file.
+    var deliver = options.deliver || function (bytes, name) { AscCommon.x2t.downloadFile(bytes, name); };
     AscCommon.x2t
       .convertFromBin({
         binary: source.binary,
@@ -297,6 +300,12 @@
         targetExt: fileExt,
         formatTo: downloadType === AscCommon.DownloadType.Print ? undefined : options.fileType,
         medias: AscCommon.g_oDocumentUrls.urls,
+        // What the CSV and text dialogs chose.
+        textOptions: {
+          encoding: request.codepage,
+          delimiter: request.delimiter,
+          delimiterChar: request.delimiterChar,
+        },
       })
       .then(function (result) {
         if (downloadType === AscCommon.DownloadType.Print) {
@@ -305,15 +314,35 @@
           self._localPrintUrl = URL.createObjectURL(new Blob([bytes], { type: 'application/pdf' }));
           self.processSavedFile(self._localPrintUrl, downloadType);
         } else {
-          AscCommon.x2t.downloadFile(result.binary, result.fileName + result.fileExt);
+          deliver(result.binary, result.fileName + result.fileExt);
         }
       })
       .catch(function (error) {
         console.error(error);
         self.sendEvent('asc_onError', Asc.c_oAscError.ID.ConvertationSaveError, Asc.c_oAscError.Level.NoCritical);
       });
-    if (actionType) this.sync_EndAction(Asc.c_oAscAsyncActionType.BlockInteraction, actionType);
+    if (!actionType) return;
+    var blocking = Asc.c_oAscAsyncActionType.BlockInteraction;
+    this.sync_EndAction(blocking, actionType);
+    if (options.deliver) return;
+    // The desktop interface puts its spinner up again after the CSV and text dialogs, because a
+    // server would end the action later. So end it once more, after the dialog has done that.
+    setTimeout(function () {
+      self.sync_StartAction(blocking, actionType);
+      self.sync_EndAction(blocking, actionType);
+    }, 0);
   };
+
+  // The phone interface cancels link clicks to route them itself, which silently drops downloads.
+  // It leaves links marked "external" to the browser.
+  window.addEventListener(
+    'click',
+    function (event) {
+      var link = event.target.closest && event.target.closest('a[download]');
+      if (link) link.classList.add('external');
+    },
+    true,
+  );
 
   api.asc_DownloadOrigin = function (options) {
     options = options || new Asc.asc_CDownloadOptions(Asc.c_oAscFileType.UNKNOWN);

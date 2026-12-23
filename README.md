@@ -62,7 +62,7 @@ Change the local port with `GREEK_PORT=9000 docker compose up -d` (and in the ho
 The build downloads the official Euro-Office Document Server image (about 1 GB, pinned by digest), takes the
 editor files from it and throws the rest away. The finished image is about 200 MB.
 
-- **On the Pi:** the first `docker compose up -d --build` needs about 6 GB of free disk for the download and
+- **On the Pi:** the first `docker compose up -d --build` needs about 9 GB of free disk for the download and
   the build stages, and up to ~3 GB of RAM. `docker builder prune` and `docker image prune -a` give the space
   back afterwards.
 - **On a faster PC, for the Pi:**
