@@ -14,7 +14,6 @@
  * Nothing here executes file content. The file never leaves the browser.
  */
 import { unzipSync, strFromU8 } from 'fflate';
-import { sheetExtensionLoss } from '../abakion/extensions';
 import {
   COMPRESSION_RATIO_FLOOR_BYTES,
   KIND_INFO,
@@ -40,13 +39,12 @@ export interface GatedFile {
   lossyParts: string[];
 }
 
-/** Workbook parts ExcelJS/Univer drop on save, by folder. */
+/**
+ * Workbook parts not yet seen to survive a save, by folder. Charts, pivot tables, slicers and
+ * links to other workbooks do (tests/office_e2e.py).
+ */
 const XLSX_LOSSY: [RegExp, string][] = [
-  [/^xl\/charts\//i, 'charts'],
-  [/^xl\/pivot(Tables|Cache)\//i, 'pivot tables'],
-  [/^xl\/slicers?\/|^xl\/slicerCaches\//i, 'slicers'],
   [/^xl\/timelines?\//i, 'timelines'],
-  [/^xl\/externalLinks\//i, 'links to other workbooks'],
   [/^xl\/embeddings\//i, 'embedded objects'],
 ];
 
@@ -166,8 +164,7 @@ const EXTERNAL_REL_REFUSED: [RegExp, string][] = [
   [/\/attachedTemplate$/i, 'a remote template'],
   [/\/oleObject$/i, 'a linked object'],
   // Deliberately NOT listed: externalLink / externalLinkPath. A workbook that links to other
-  // workbooks is ordinary (finance models); Abakion cannot keep those links, so XLSX_LOSSY above
-  // warns and opens it without a write handle instead of refusing it.
+  // workbooks is ordinary (finance models), and the editor keeps the link without following it.
   [/\/subDocument$/i, 'a linked sub-document'],
   [/\/frame$/i, 'a linked frame'],
   [/\/package$/i, 'an embedded package'],
@@ -256,15 +253,6 @@ export async function gateFile(file: File, expected?: DocKind): Promise<GatedFil
     extKind === 'xlsx'
       ? [...new Set(XLSX_LOSSY.filter(([re]) => names.some((n) => re.test(n))).map(([, label]) => label))]
       : [];
-  if (extKind === 'xlsx' && !lossyParts.length) {
-    // Sheet extensions that link to other parts (slicers, timelines) cannot be kept either.
-    try {
-      const sheets = unzipSync(bytes, { filter: (f) => /^xl\/worksheets\/[^/]+\.xml$/i.test(f.name) });
-      if (sheetExtensionLoss(sheets)) lossyParts.push('sheet features linked to other parts (slicers or timelines)');
-    } catch {
-      /* the package was already inspected; a read problem here is reported by the editor */
-    }
-  }
   return { kind: extKind, name, bytes, lossyParts };
 }
 

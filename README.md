@@ -5,11 +5,14 @@ Ancient Greek look.
 
 | | |
 |---|---|
-| **Papyros** (Πάπυρος) | Word editor: styles, tables, images, headers/footers, page setup, **Find & Replace**, **Word count**, one-click **Download PDF**, Print, **PDF to Word** (a PDF becomes an editable Word document) |
-| **Abakion** (Ἀβάκιον) | Excel editor: formulas (worker-thread engine), multiple sheets, formatting, merges, frozen panes, sort, filters (kept in the file with their criteria), Find & Replace (Ctrl+F / Ctrl+H), conditional formatting (highlight rules, colour scales, data bars, icon sets) and data validation (drop-down lists, number/date/length limits, custom formulas), CSV export (displayed values; text that looks like a formula is prefixed with `'` so spreadsheets do not run it) |
-| **Pinax** (Πίναξ) | PowerPoint editor: opens and saves real `.pptx`; text, shapes, pictures, table text, **align, distribute, rotate, flip, group** (Ctrl+G), **insert tables and add or delete rows and columns**, **Find & Replace** (Ctrl+H, slides and notes), **slide backgrounds and transitions**, **charts** (show, insert, edit data), **entrance animations** played click by click in the slideshow, slide sorter, speaker notes, full-screen slideshow, **Download PDF** |
+| **Papyros** (Πάπυρος) | Word editor: styles, lists, tables, pictures, shapes, charts, equations, headers and footers, page setup, table of contents, footnotes, comments, track changes, compare and combine, find and replace, word count, spell check, print, **PDF to Word** (a PDF becomes an editable Word document) |
+| **Abakion** (Ἀβάκιον) | Excel editor: formulas and functions, multiple sheets, formatting, charts, sparklines, pivot tables, slicers, sort and filter, conditional formatting, data validation, named ranges, freeze panes, comments, protection, print |
+| **Pinax** (Πίναξ) | PowerPoint editor: layouts and themes, text, shapes, pictures, tables, charts, transitions, animations, speaker notes, slideshow, print |
 | **Hub** | Pick an editor, open a file, or drop one anywhere on the page; a dropped PDF (or **PDF to Word** on the Papyros card) opens in Papyros as a new Word document |
-| **Phones and tablets** | On a phone the editor header is one row (back, file name, Save, ⋯ More); the other actions and the autosave status are in More. The app keeps to the part of the screen above the on-screen keyboard, and Papyros shrinks the page to the screen width. Abakion switches to a touch workbench on phones and tablets: swipe to scroll, pinch to zoom, double tap a cell to type in a formula bar that sits on the keyboard, and the sheet tools in a bottom panel; Full toolbar (in More) brings the desktop ribbon back without losing edits |
+| **Phones and tablets** | A one-row header (back, file name, Save, ⋯ More) over the editors' own touch interface, for all three apps |
+
+The editors are [Euro-Office](https://github.com/Euro-Office) (based on ONLYOFFICE), run **entirely in the
+browser with no document server**.
 
 **Documents never leave the browser.** The container is a static file server; files are opened, edited and
 saved inside the tab. They live in RAM only: reload or close the tab and they are gone unless saved (you are
@@ -20,8 +23,8 @@ unsaved changes.
 
 ## Deploy on the Raspberry Pi
 
-Requirements: Docker Engine with Compose v2 (arm64 or armv7 Raspberry Pi OS), and the host nginx that already
-holds your TLS certificate.
+Requirements: Docker Engine with Compose v2 on a **64-bit** system (arm64 Raspberry Pi OS or amd64), and the
+host nginx that already holds your TLS certificate. A 32-bit Pi cannot build the image itself (see Building).
 
 ```bash
 # 1. Say who may use it: set GREEK_ALLOWED_IPS in .env (see "IP allow-list" under Security)
@@ -56,16 +59,20 @@ Change the local port with `GREEK_PORT=9000 docker compose up -d` (and in the ho
 
 ### Building
 
-- **On the Pi:** `docker compose build` takes a few minutes on a Pi 4. The build stage uses up to ~3 GB of RAM,
-  which fits in 8 GB.
+The build downloads the official Euro-Office Document Server image (about 1 GB, pinned by digest), takes the
+editor files from it and throws the rest away. The finished image is about 200 MB.
+
+- **On the Pi:** the first `docker compose up -d --build` needs about 6 GB of free disk for the download and
+  the build stages, and up to ~3 GB of RAM. `docker builder prune` and `docker image prune -a` give the space
+  back afterwards.
 - **On a faster PC, for the Pi:**
   ```bash
-  docker buildx build --platform linux/arm64 -t greek-office:1.2.0 --load .
-  docker save greek-office:1.2.0 | gzip | ssh pi 'gunzip | docker load'
+  docker buildx build --platform linux/arm64 -t greek-office:2.0.0 --load .
+  docker save greek-office:2.0.0 | gzip | ssh pi 'gunzip | docker load'
   # then on the Pi: docker compose up -d   (no --build)
   ```
-  The Node build stage runs natively on the PC (its output is plain static files), so there is no slow
-  emulation.
+  The download and build stages run natively on the PC (their output is plain static files), so there is no
+  slow emulation. `--platform linux/arm/v7` builds for a 32-bit Pi the same way.
 
 ### Resource limits (docker-compose.yml)
 
@@ -102,8 +109,8 @@ memory of the PC doing the editing, not the Pi.
 
 **nginx (container)**
 - Serves `GET`/`HEAD` only (anything else returns 405); 1 KB body limit; short timeouts; `server_tokens off`
-- Allow-list routing: only `/`, `/index.html`, `/assets/*`, `/favicon.svg` and `/healthz`; everything else,
-  including dotfiles, returns 404
+- Allow-list routing: only `/`, `/index.html`, `/assets/*`, the editor folder `/office-<hash>/*`,
+  `/favicon.svg`, `/LICENSE`, `/NOTICE` and `/healthz`; everything else, including dotfiles, returns 404
 - `absolute_redirect off`, so internal host and port never leak behind the proxy
 - **IP allow-list** (`GREEK_ALLOWED_IPS` in `.env`): comma-separated IPv4/IPv6 addresses or CIDR ranges that may
   enter; everyone else gets `403`. `all` lets everyone in. It is checked on the real client address (`X-Real-IP`) and
@@ -117,12 +124,19 @@ memory of the PC doing the editing, not the Pi.
   from `X-Real-IP`, trusted only from private Docker bridge ranges. The host nginx must therefore keep
   `proxy_set_header X-Real-IP $remote_addr;` (the sample does); without it all visitors share one bucket
 - Headers on every response:
-  - a strict **Content-Security-Policy**: `script-src 'self'`, no `eval`, `connect-src 'self'`,
-    `object-src 'none'`, `frame-ancestors 'none'`, `base-uri 'none'`, `form-action 'none'`
+  - a strict **Content-Security-Policy**: `script-src 'self' 'wasm-unsafe-eval'` (WebAssembly only; no `eval`,
+    no inline scripts), `connect-src 'self'`, `object-src 'none'`, `base-uri 'none'`, `form-action 'none'`,
+    `frame-ancestors 'none'` (`'self'` for the editor files, which the app shows in a frame of its own)
   - COOP + COEP (the page is cross-origin isolated) and CORP
-  - `nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer`, a restrictive `Permissions-Policy`
-- `index.html` is `no-store`; hashed assets are `immutable` for a year and pre-gzipped at build time,
-  so the Pi spends no CPU compressing
+  - `nosniff`, `X-Frame-Options: DENY` (`SAMEORIGIN` for the editor files), `Referrer-Policy: no-referrer`,
+    a restrictive `Permissions-Policy`
+- `index.html` is `no-store`; hashed assets and the editor folder (named after its contents) are `immutable`
+  for a year and gzipped at build time, so the Pi spends no CPU compressing
+
+**The editors** are upstream code, changed at build time by `frontend/office/prepare.mjs`: inline scripts are
+moved into files and the one template that used `eval` runs through an interpreter, so the policy above needs
+no exceptions; features that would contact a server (service worker, "insert from URL", plugins, macros, chat,
+co-editing) are removed or switched off.
 
 **Host nginx (sample)**: HSTS, `GET`-only, 1 KB body limit, optional per-client rate limit.
 
@@ -131,22 +145,18 @@ memory of the PC doing the editing, not the Pi.
 - Refused: macro-enabled files (`.docm`/`.xlsm`/`.pptm`/`.ppsm`, `vbaProject.bin`), ActiveX, templates
   (`.dotx`/`.xltx`/`.potx`), add-ins (`.ppam`), slide-show files (`.ppsx`), legacy `.doc`/`.xls`/`.ppt`,
   password-protected files, and anything that is not a valid OOXML package
-- Pinax re-checks every XML part with the same prolog scan before the browser's XML parser sees it, and checks
-  each file it builds (the gate again, every part re-parsed, every relationship target present) **before**
-  writing it: if a save would produce a broken file, nothing is written, so autosave cannot damage the original
 - Zip-bomb limits: 50 MB file, 1 GB expanded, 20,000 parts, compression ratio over 1000:1 refused
 - Path-traversal names refused; any DTD/entity declaration (XXE, billion laughs) before the root element of a
   package XML part is refused however far into the prolog it sits, as are UTF-16/32-encoded parts
 - External relationships that make Word or Excel fetch remote content when the saved file is later opened are
   refused: remote templates (`attachedTemplate`), linked OLE objects, sub-documents, frames. Plain external
   hyperlinks and images are allowed; workbook-to-workbook links are allowed but open without a write handle
-- Workbooks whose charts, pivot tables, slicers or embedded objects cannot be kept are opened **without** a
-  write handle: Save and autosave go to a new file (suggested `… (edited).xlsx`), so the original is never
-  damaged
+- Workbooks with timelines or embedded objects, which the editor cannot keep, are opened **without** a write
+  handle: Save and autosave go to a new file (suggested `… (edited).xlsx`), so the original is never damaged
 
-**Memory only**: the app never writes to localStorage, sessionStorage or IndexedDB. Univer's own preference
-store is replaced with an in-memory map. It still opens an empty IndexedDB named `UniverLocalStorage` when it
-loads, but nothing is written to it (the tests check this).
+**Memory only**: documents are never written to browser storage. The editors keep view preferences (zoom,
+theme, comment order, recent languages) in localStorage; no document content, IndexedDB, cache, service worker
+or cookie is used (the tests check this).
 
 ---
 
@@ -165,26 +175,23 @@ loads, but nothing is written to it (the tests check this).
 - Chrome asks once per file for write permission. The header then shows **Turn on autosave for this file**;
   your first **Save** also grants it.
 - New documents show **Choose where to autosave** until saved once.
-- `Ctrl+S` saves, `Ctrl+Shift+S` saves as, and `Ctrl+P` prints in Papyros. In Papyros, `Ctrl+H` opens Find and Replace
-  (Match case, Find whole words only, Replace all in one Undo step) and `Ctrl+Shift+G` shows the word count.
-- **Download PDF** (Papyros, Pinax) asks where to save first (Chrome/Edge) or downloads (Firefox/Safari), then
-  builds the PDF in the tab.
+- `Ctrl+S` saves and `Ctrl+Shift+S` saves as, in the header or inside the editor. The other shortcuts are the
+  editors' own.
+- Autosave waits while a spreadsheet cell is being typed in, and tries again a few seconds later.
 
-## PDF export
+## Exporting and printing
 
-PDFs are built in the browser with pdf-lib; nothing is uploaded and no server converter is involved.
+**File ▸ Download as** inside each editor makes a copy in another format, converted in the tab by the editors'
+own converter (WebAssembly):
 
-- **Word:** Papyros lays the document out with docx-editor's own export layer, the same engine and fonts as the
-  editor on screen, so page breaks match what you see. Text is real text (selectable, searchable) drawn glyph
-  by glyph from the editor's shaping, with the fonts embedded as subsets. Covered: text formatting, lists,
-  tables with shading and borders, pictures (crop, rotation), text boxes and simple shapes, headers, footers,
-  page numbers, footnotes, page borders, column rules, hyperlinks, internal links. Characters the document's
-  font cannot draw (polytonic Greek, for example) use the bundled GFS Didot. Equations, WordArt and EMF/WMF
-  pictures with no raster copy are simplified, and Papyros says so in the message after saving; **Print** (the
-  browser's print engine) stays available for an exact copy.
-- **PowerPoint:** one page per visible slide at the slide's size. Shapes, pictures and tables are drawn as
-  vectors; text is placed word by word where the screen put it, with the same font files. Gradients become
-  their dominant colour; shadows, 3-D and animations are not drawn.
+| Editor | Formats |
+|---|---|
+| Papyros | DOCX, PDF, PDF/A, ODT, RTF, TXT |
+| Abakion | XLSX, PDF, PDF/A, ODS, CSV |
+| Pinax | PPTX, PDF, PDF/A, ODP |
+
+**Print** opens the browser's print dialog on a PDF made the same way. On phones and tablets, or in a browser
+without a PDF viewer, it downloads the PDF instead.
 
 ## PDF to Word
 
@@ -205,81 +212,50 @@ The exact page layout is not kept. Tables become lines with tabs between the cel
 form fields and annotations are not carried over. Scanned pages have no text to read (there is no OCR):
 a PDF made only of scans is refused, and scanned pages inside another PDF come across as pictures.
 Password-protected and damaged PDFs are refused with a message. Up to 1,000 pages and the usual 50 MB file
-limit. Save writes a new `.docx` (Save As the first time); the PDF itself is never changed. A notice above
-the document says what was converted and what was left out.
+limit. Save writes a new `.docx` (Save As the first time); the PDF itself is never changed. A message says
+what was converted and what was left out.
 
 ---
 
 ## What is supported, honestly
 
-**Papyros (Word).** Built on docx-editor (Apache-2.0, free packages only). It edits real `.docx` files and,
-on save, keeps parts of the file it does not understand. Not included: tracked changes and comments UI (those
-are paid add-ons of the library). PDF: see above; Print uses the browser's print dialog with every page at its
-real size.
+The editors are the Euro-Office editors (version 9.3.10), so their feature set is what you get, minus what needs
+a server:
 
-**Pinax (PowerPoint).** Pinax's own editor (React, SVG, ProseMirror for text). It saves by patching the
-original file: only what you changed is rewritten, so everything Pinax does not model survives untouched.
-
-| Content | In Pinax | On save |
-|---|---|---|
-| Text in placeholders, text boxes, shapes, table cells | Edit with bold, italic, underline, strike, size, colour, font, alignment, bullets, numbering, list level | Only edited text is rewritten; run and paragraph settings Pinax does not model are kept, and theme colours stay theme colours unless you change them |
-| Common shapes (about 60 presets), custom geometry, lines, connectors, arrowheads | Move, resize, rotate, fill and outline colour, order, duplicate, delete, copy and paste | Only what changed is rewritten |
-| Pictures | Move, resize, rotate, delete; insert PNG, JPEG or GIF (10 MB at most) | Kept; new pictures are added to the file |
-| Groups, tables | Shown; moved and resized as a whole; table cell text editable; rows and columns added and deleted | Kept |
-| Charts | Column, bar, line, area, pie, doughnut and scatter charts are drawn from their data (stacked layouts, labels, legends, series colours); Insert > Chart adds one; Edit data (or a double-click) opens a data sheet for categories, series and values, title, legend and data labels. Other kinds (radar, stock, combination...) are shown as a labelled box | A chart from the file keeps its formatting and kind; only its data, title, legend and labels change, written to a new chart part with an embedded workbook so PowerPoint's Edit Data still works |
-| Animations | Entrance effects Appear, Fade, Fly In (four directions), Wipe (four directions) and Zoom on whole objects: add, remove, start On click / With previous / After previous, speed, order; numbers show beside animated objects; the slideshow plays them click by click | Written as PowerPoint writes them. A slide with other effects (emphasis, exit, motion paths, by paragraph, triggers) keeps them exactly and can't be edited here; effects of deleted objects are dropped so PowerPoint never needs to repair the file |
-| SmartArt, embedded objects, video and audio | Shown as their saved picture or a labelled box; move, resize, delete | Kept untouched |
-| Transitions | Fade, Push, Wipe, Cover, Split, Cut with direction and speed; others are named and kept | Written as PowerPoint writes them |
-| Comments, sections | Not shown | Kept untouched |
-| Slides | Add from any layout, duplicate, delete, drag to reorder, hide | |
-| Speaker notes | Edit (a file with no notes layout keeps notes read-only) | |
-| Masters, layouts, themes | Used for display (placeholders, theme colours and fonts, backgrounds) | Kept |
-
-- New presentations start from a built-in 16:9 "Greek Office" theme with six layouts.
-- Fonts: Calibri, Cambria, Arial, Times New Roman, Courier New and Century Gothic are drawn with the bundled
-  metric-compatible faces; other families map to the closest of those, so a deck looks the same on every
-  machine and in its PDF. Uncommon preset shapes draw as their bounding box (the shape itself is saved
-  unchanged). Shadows, glow and 3-D effects are not drawn.
-- Shortcuts: double-click or Enter edits text, Esc leaves it; Delete; arrows nudge (Shift for larger steps);
-  Ctrl+D duplicates; Ctrl+C / X / V; Ctrl+Z / Y; F5 starts the slideshow, Shift+F5 from the current slide.
-- Compatibility is tested with python-pptx and LibreOffice (the test suite opens every saved deck with both);
-  there is no copy of PowerPoint in the test setup.
-
-**Abakion (Excel).** Built on Univer (Apache-2.0) for the grid and formulas, with ExcelJS (MIT) reading and
-writing the file.
-- Round-trips: values, formulas (including newer functions such as `XLOOKUP` and `CONCAT`), number formats,
-  fonts, fills, borders, alignment, wrap, rotation, merges, column widths, row heights, hidden rows, columns
-  and sheets, frozen panes, gridlines, tab colours, sheet order, and hyperlinks.
-- Data validation, conditional formatting, named ranges and notes are kept where ExcelJS supports them.
-  They are not editable in the UI.
-- Charts, pivot tables and slicers are not shown and are dropped on save. The gate warns you and protects
-  the original file.
+- **Not available:** editing together with others, chat, version history, password encryption, mail merge,
+  plugins and macros, "insert from URL", and opening or saving formats other than `.docx`, `.xlsx` and `.pptx`
+  (the Download as copies above are export only). Macro-enabled files are refused at the gate.
+- **Kept from your file:** the editors rewrite the file when they save it. Content they understand is kept;
+  embedded fonts are carried over by the app; a few rarely used parts (printer settings, newer Word style
+  metadata, parts invented by other software) can be dropped. Keep the original of a file that matters.
+- **Fonts:** the editors ship their own, including Carlito, Caladea and Liberation (the same metrics as
+  Calibri, Cambria, Arial, Times New Roman and Courier New), so pages break as in Office.
+- **Spell check:** English, Greek, German, French, Spanish, Italian, Dutch and Portuguese, in the browser.
+- **First open** of an editor downloads about 20 MB; after that the browser caches it.
+- There is no copy of Microsoft Office in the test setup: saved files are checked with LibreOffice.
 
 ---
 
 ## Project layout
 
 ```
-Dockerfile                    multi-stage, multi-arch image
+Dockerfile                    takes the editors from the Euro-Office image, builds the app, serves with nginx
 docker-compose.yml            Pi limits, 127.0.0.1 binding, hardening
 .env.example                  template for .env (GREEK_ALLOWED_IPS)
 docker/entrypoint.sh          validates GREEK_ALLOWED_IPS and writes the nginx allow-list table
 docker/nginx.conf             container nginx (read-only FS, /tmp only)
-docker/security-headers.conf  CSP and the other headers
+docker/security-headers.conf  CSP and the other headers of the app
+docker/editor-headers.conf    the same for the editor files
 deploy/host-nginx-subpath.conf  snippet for your host nginx
 frontend/                     React + Vite app
+  office/                     prepare.mjs (adapts the upstream editor files), glue.js (stands in for the
+                              document server), greek.css (colours), fetch.sh (editor files for dev)
   src/hub/                    the Greek Office hub
-  src/papyros/                Word editor, in-browser printing, Word -> PDF painter (docxPdf.ts)
-    pdfImport/                PDF -> Word: extract (PDF.js, in a worker), layout (lines to paragraphs,
+  src/office/                 the editor screen and the bridge to the editor frame
+  src/pdfImport/              PDF -> Word: extract (PDF.js, in a worker), layout (lines to paragraphs,
                               headings, lists), docx (writes the .docx)
-  src/abakion/                Excel editor, .xlsx <-> Univer conversion, formula worker
-  src/pinax/                  PowerPoint editor
-    pptx/                     package, theme, reader, writer, built-in template, shape geometry
-    render.tsx                one renderer for canvas, thumbnails, slideshow and PDF
-    Canvas.tsx, TextEditor.tsx, Sorter.tsx, Slideshow.tsx, pdf.tsx
   src/lib/                    gate, file access, autosave session, config
-  src/lib/pdf/                PDF builder (font subsetting, images, paths) shared by both exporters
-tests/                        Playwright end-to-end checks and test files
+tests/                        Playwright end-to-end check and test files
 ```
 
 ## Development
@@ -287,54 +263,52 @@ tests/                        Playwright end-to-end checks and test files
 ```bash
 cd frontend
 npm ci
+npm run office     # once: puts the editor files in public/office/ (needs Docker)
 npm run dev        # http://127.0.0.1:5173
-npm run build      # type-check + production build into dist/
+npm run build      # type-check + production build of the app into dist/
 ```
 
 ## Tests
 
-Unit tests for the file-format code (Node, no browser):
+Unit tests (Node 22 or newer, no browser):
 
 ```bash
 cd frontend && npm test
 ```
 
-Real Chrome via Playwright (Python), against a running instance:
+End to end, in real Chromium via Playwright (Python), against the built image so that nginx and its security
+policy are part of the test:
 
 ```bash
-python3 tests/make_fixtures.py   # test files (needs python-docx, openpyxl, python-pptx, pillow)
-python3 tests/e2e.py          https://your-domain/something/   # needs pypdf; uses LibreOffice if installed
-python3 tests/pdf_check.py    https://your-domain/something/
-python3 tests/print_check.py  https://your-domain/something/
-python3 tests/autosave_check.py https://your-domain/something/
-python3 tests/make_feature_fixtures.py   # files for the feature checks below
-python3 tests/features_e2e.py https://your-domain/something/   # Office features: sort, filter, find & replace, conditional formatting, validation, links, notes, Word Find & Replace and word count
-python3 tests/mobile_e2e.py   https://your-domain/something/   # phones and tablets: compact header, More menu, Word page fits, touch typing
-python3 tests/abakion_mobile_e2e.py https://your-domain/something/   # Excel on phones and tablets: swipe, pinch, double-tap editing, layout switch
-python3 tests/make_pdf_fixtures.py   # PDFs for the check below (standard library only)
-python3 tests/pdf_import_e2e.py https://your-domain/something/   # PDF to Word: headings, lists, pictures, page breaks, two columns, a Word -> PDF -> Word round trip, refused files
+docker compose up -d --build
+python3 tests/office_e2e.py http://127.0.0.1:8088/
+python3 tests/pdf_import_e2e.py http://127.0.0.1:8088/   # PDF to Word
 ```
 
-Set `CHROME=/path/to/chrome` to run `pdf_import_e2e.py` with an installed Chrome or Chromium instead of
-Playwright's own browser. The unit tests need Node 22 or newer, like the build.
+It checks the hub, the gate refusing 15 kinds of hostile file, existing Word, Excel and PowerPoint files
+opening and saving back with their content, saving and autosave to the same file, typing and saving on a
+desktop and on a phone, inserting charts, PDF export, and that nothing is requested from another site, blocked
+by the policy or left in browser storage. Saved files are also opened with LibreOffice when it is installed.
+Start the container with `GREEK_ALLOWED_IPS=all` (or one that lets the test in) while testing.
 
-The suites check the hub, the gate refusing 15 kinds of hostile file, Word, Excel and PowerPoint
-open/edit/save round-trips verified by opening the saved files (presentations also with LibreOffice),
-chart-workbook protection, Word -> PDF (page count equal to the editor's, text on every page, embedded font
-subsets, pictures, footnotes, page numbers), PDF -> Word (real headings and lists, no text boxes), Pinax PDF export and slideshow, Print of a
-multi-page document, the 5-minute autosave, the absence of CSP violations, and that nothing is persisted to
-browser storage.
+The test files in `tests/fixtures/` are made by `tests/make_fixtures.py`, `tests/make_feature_fixtures.py` and
+`tests/make_pdf_fixtures.py`.
 
 ## Maintenance
 
 - `docker compose build --pull && docker compose up -d` picks up patched base images.
-- Pin base images by digest in the `Dockerfile` for reproducible builds.
-- `npm audit --omit=dev` reports 2 *moderate* advisories (0 high or critical), one issue reached through
-  ExcelJS: the `uuid` advisory covers v3/v5/v6 with a caller-supplied buffer, while ExcelJS only uses v4.
+- The editors are pinned by digest (`EDITORS_IMAGE` in the `Dockerfile`). To upgrade, change the digest and
+  build: `prepare.mjs` stops with a message if one of its changes no longer applies. Then run the tests.
+- `npm audit` reports no known vulnerabilities in the app's own packages. The editors' bundled libraries are
+  updated by upgrading the editors.
 
-## Licences
+## Licence
 
-App code Apache-2.0. Bundled: docx-editor (Apache-2.0; fonts OFL/GUST), Univer (Apache-2.0), ExcelJS (MIT),
-pdf-lib and @pdf-lib/fontkit (MIT), PDF.js (Apache-2.0; with its CMaps, the Foxit standard fonts and the
-JBIG2 / OpenJPEG decoders under BSD licences, and Liberation Sans under the Liberation font licence), ProseMirror
-(MIT), fflate (MIT), React (MIT), Cinzel / Alegreya Sans / GFS Didot (OFL-1.1). nginx (BSD-2-Clause).
+Greek Office is free software under the **GNU Affero General Public License, version 3** ([LICENSE](LICENSE)).
+If you let other people use it over a network, you must offer them the source code of the version they use,
+including your changes; the link in the hub footer (`frontend/src/hub/Hub.tsx`) is that offer, so point it at
+your own repository if you change the code.
+
+The editors are Euro-Office (AGPL-3.0), based on ONLYOFFICE by Ascensio System SIA. Greek Office is not
+affiliated with or endorsed by either. See [NOTICE](NOTICE) for everything it is built on. Versions up to 1.2.0
+were released under Apache-2.0.

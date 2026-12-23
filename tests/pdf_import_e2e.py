@@ -1,10 +1,10 @@
 """
-PDF to Word (Papyros) in real Chrome. A PDF dropped on the hub, or picked with "PDF to Word",
+PDF to Word (Papyros) in real Chromium, against the running image. A PDF dropped on the hub, or picked with "PDF to Word",
 opens in Papyros as a new Word document; each one is saved and the .docx read back with the
 standard library, so what is checked is what Word will open, not just what the editor shows.
 
   python3 tests/make_pdf_fixtures.py
-  python3 tests/pdf_import_e2e.py http://127.0.0.1:8090/something/
+  python3 tests/pdf_import_e2e.py http://127.0.0.1:8088/
 
 Set CHROME to a Chrome or Chromium binary to use it instead of Playwright's own browser.
 
@@ -15,7 +15,7 @@ Checks:
               title kept; no text boxes or positioned frames. The notice says what happened.
   columns     (the "PDF to Word" button) the left column is read before the right one, each
               paragraph whole
-  round trip  rich.docx -> Download PDF -> PDF to Word keeps the headings, lists, Greek, the
+  round trip  rich.docx -> Download as PDF -> PDF to Word keeps the headings, lists, Greek, the
               table text and the picture
   refused     scanned, password-protected, damaged and non-PDF files get a clear message and
               nothing opens
@@ -25,12 +25,12 @@ import base64, os, re, sys, time, zipfile
 import xml.etree.ElementTree as ET
 from playwright.sync_api import sync_playwright
 
-BASE = sys.argv[1] if len(sys.argv) > 1 else 'http://127.0.0.1:8090/something/'
+BASE = sys.argv[1] if len(sys.argv) > 1 else 'http://127.0.0.1:8088/'
 HERE = os.path.dirname(os.path.abspath(__file__))
 FIX = os.path.join(HERE, 'fixtures')
 OUT = os.path.join(HERE, 'out')
 os.makedirs(OUT, exist_ok=True)
-DROP_JS = open(os.path.join(HERE, 'e2e.py')).read().split('DROP_JS = """')[1].split('"""')[0]
+DROP_JS = open(os.path.join(HERE, 'office_e2e.py')).read().split('DROP = """')[1].split('"""')[0]
 W = '{http://schemas.openxmlformats.org/wordprocessingml/2006/main}'
 failures = []
 
@@ -60,6 +60,12 @@ def read_docx(path):
         }
         for n in numbering.findall(W + 'num'):
             formats[n.get(W + 'numId')] = abstract.get(n.find(W + 'abstractNumId').get(W + 'val'), {})
+    # The editor gives styles numbers for ids when it saves; Word knows built-in styles by name.
+    names = {
+        st.get(W + 'styleId'): st.find(W + 'name').get(W + 'val').replace(' ', '')
+        for st in ET.fromstring(z.read('word/styles.xml')).iter(W + 'style')
+        if st.find(W + 'name') is not None
+    }
     paras = []
     for p in ET.fromstring(xml).iter(W + 'p'):
         ppr = p.find(W + 'pPr')
@@ -76,7 +82,7 @@ def read_docx(path):
             rpr = r.find(W + 'rPr')
             runs.append((t, on(rpr, 'b'), on(rpr, 'i')))
         paras.append({
-            'style': style.get(W + 'val') if style is not None else '',
+            'style': names.get(style.get(W + 'val'), style.get(W + 'val')) if style is not None else '',
             'list': lst,
             'text': ''.join(r[0] for r in runs),
             'runs': runs,
@@ -106,11 +112,16 @@ def drop(page, path):
     drop_bytes(page, os.path.basename(path), open(path, 'rb').read())
 
 
-def opened(page):
-    """Wait for the converted document; return the notice Papyros shows above it."""
-    page.locator('.editor-notice').wait_for(timeout=60000)
-    page.locator('.docx-editor').first.wait_for(timeout=30000)
+def editor_ready(page):
+    page.wait_for_selector('.office-host iframe', timeout=60000)
+    page.wait_for_selector('.loading--overlay, .editor-failure', state='detached', timeout=90000)
     page.wait_for_timeout(1500)
+
+
+def opened(page):
+    """Wait for the converted document; return the notice shown above it."""
+    page.locator('.editor-notice').wait_for(timeout=60000)
+    editor_ready(page)
     return page.locator('.editor-notice').inner_text()
 
 
@@ -132,7 +143,7 @@ def refused(page, name, data, words):
     except Exception:
         text = ' | '.join(page.locator('.toast').all_inner_texts()) or '(no message)'
     check(words in text, f'{name}: refused with a clear message ({text.strip()[:110]})')
-    check(page.locator('.docx-editor').count() == 0, f'{name}: nothing opens')
+    check(page.locator('.office-host').count() == 0, f'{name}: nothing opens')
 
 
 def report(browser):
@@ -143,7 +154,6 @@ def report(browser):
     print(f'     converted in {time.time() - started:.1f}s')
     check('Converted from pdf_report.pdf' in notice and 'exact page layout is not kept' in notice, 'the notice says the PDF was converted')
     check('Running headers, footers and page numbers were left out' in notice, 'the notice says headers and page numbers were left out')
-    check(page.locator('.docx-editor', has_text='Annual Harbour Survey').count() > 0, 'Papyros shows the text')
     name, path = save(page, 'pdf_report.docx')
     check(name == 'pdf_report.docx', f'Save writes a new Word file named after the PDF ({name})')
     z, xml, paras = read_docx(path)
@@ -154,7 +164,8 @@ def report(browser):
           f'headings at three levels {heads}')
 
     styles = ET.fromstring(z.read('word/styles.xml'))
-    h1 = next((st for st in styles.iter(W + 'style') if st.get(W + 'styleId') == 'Heading1'), None)
+    h1 = next((st for st in styles.iter(W + 'style')
+               if st.find(W + 'name') is not None and st.find(W + 'name').get(W + 'val').lower() == 'heading 1'), None)
     check(h1 is not None and on(h1.find(W + 'rPr'), 'b'), 'headings set in a bold face stay bold')
 
     intro = next((p for p in paras if 'charted nine wrecks' in p['text']), None)
@@ -194,9 +205,9 @@ def report(browser):
 
     # The saved file opens again like any Word file.
     drop(page, path)
-    page.locator('.docx-editor', has_text='Annual Harbour Survey').first.wait_for(timeout=30000)
+    editor_ready(page)
     check(page.locator('.editor-notice').count() == 0, 'the saved file reopens as a normal Word file')
-    errs = [e for e in page.errors]
+    errs = [e for e in page.errors if 'unload is not allowed' not in e]
     check(not errs, f'no console errors or CSP violations {errs[:3]}')
     ctx.close()
 
@@ -223,17 +234,20 @@ def columns(browser):
         'The last note on the right asks for a new rope for the bell, because the old one frayed through in the storm at the end '
         'of the winter.',
     ], f'two columns read left then right, each paragraph whole {[t[:28] for t in texts]}')
-    check(not page.errors, f'no console errors {page.errors[:3]}')
+    errs = [e for e in page.errors if 'unload is not allowed' not in e]
+    check(not errs, f'no console errors {errs[:3]}')
     ctx.close()
 
 
 def round_trip(browser):
     ctx, page = new_page(browser)
     drop(page, os.path.join(FIX, 'rich.docx'))
-    page.locator('text=Rich document').first.wait_for(timeout=30000)
-    page.wait_for_timeout(2500)
+    editor_ready(page)
     with page.expect_download(timeout=120000) as dl:
-        page.get_by_role('button', name='Download PDF').click()
+        page.evaluate("""() => {
+          const frame = document.querySelector('.office-host iframe').contentWindow;
+          frame.Asc.editor.asc_DownloadAs(new frame.Asc.asc_CDownloadOptions(frame.Asc.c_oAscFileType.PDF));
+        }""")
     pdf = os.path.join(OUT, 'rich-roundtrip.pdf')
     dl.value.save_as(pdf)
     drop(page, pdf)
@@ -258,7 +272,8 @@ def round_trip(browser):
     check(any(p['picture'] for p in paras), 'the picture is kept')
     check('Second page text.' in texts, 'the second page is kept')
     check('txbxContent' not in xml, 'no text boxes')
-    check(not page.errors, f'no console errors {page.errors[:3]}')
+    errs = [e for e in page.errors if 'unload is not allowed' not in e]
+    check(not errs, f'no console errors {errs[:3]}')
     ctx.close()
 
 

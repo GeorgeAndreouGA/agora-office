@@ -41,9 +41,9 @@ export function Hub({ onOpen }: Props) {
       preloadEditor('docx');
       try {
         const pdf = await gatePdf(picked.file);
-        let mod: typeof import('../papyros/pdfImport');
+        let mod: typeof import('../pdfImport');
         try {
-          mod = await import('../papyros/pdfImport');
+          mod = await import('../pdfImport');
         } catch {
           throw new GateError('The PDF converter could not be loaded. Check the connection and try again.');
         }
@@ -87,7 +87,7 @@ export function Hub({ onOpen }: Props) {
             bytes: gated.bytes,
             handle: null,
             notice:
-              `This workbook contains ${list}, which Abakion cannot keep. Your original file will not be ` +
+              `This workbook contains ${list}, which Abakion may not keep. Your original file will not be ` +
               'overwritten: Save and autosave write to a new file you choose.',
           });
           return;
@@ -228,8 +228,8 @@ export function Hub({ onOpen }: Props) {
               </div>
             </div>
             <p className="card__text">
-              Write and format .docx files: styles, tables, images, headers and page layout, saved back as a real Word
-              file. A PDF can be turned into a Word document you can edit.
+              Write .docx files with styles, tables, pictures, charts, equations, comments and tracked changes, saved
+              back as a real Word file. A PDF can be turned into a Word document you can edit.
             </p>
             <div className="card__actions">
               <button type="button" className="btn btn--docx btn--lg" disabled={busy} onClick={() => void openKind('docx')}>
@@ -268,8 +268,8 @@ export function Hub({ onOpen }: Props) {
               </div>
             </div>
             <p className="card__text">
-              Calculate in .xlsx files: formulas, multiple sheets, formatting, merged cells and frozen panes, saved back
-              as a real Excel file.
+              Calculate in .xlsx files with formulas, charts, pivot tables, filters, conditional formatting and data
+              validation, saved back as a real Excel file.
             </p>
             <div className="card__actions">
               <button type="button" className="btn btn--xlsx btn--lg" disabled={busy} onClick={() => void openKind('xlsx')}>
@@ -299,8 +299,8 @@ export function Hub({ onOpen }: Props) {
               </div>
             </div>
             <p className="card__text">
-              Build and present .pptx slides: text, shapes, pictures, speaker notes and a full-screen slideshow, saved
-              back as a real PowerPoint file.
+              Build and present .pptx slides with shapes, pictures, tables, charts, transitions, animations and speaker
+              notes, saved back as a real PowerPoint file.
             </p>
             <div className="card__actions">
               <button type="button" className="btn btn--pptx btn--lg" disabled={busy} onClick={() => void openKind('pptx')}>
@@ -357,6 +357,25 @@ export function Hub({ onOpen }: Props) {
       <footer className="hub__foot">
         <span>Greek Office · runs entirely in your browser</span>
         <span>Ctrl+S save · Ctrl+Shift+S save as</span>
+        {/* The AGPL asks that everyone using the app over a network can get its source. */}
+        <span className="hub__legal">
+          Free software under the{' '}
+          <a href="./LICENSE" target="_blank" rel="noreferrer">
+            AGPL-3.0
+          </a>{' '}
+          ·{' '}
+          <a href="https://github.com/GeorgeAndreouGA/agora-office" target="_blank" rel="noreferrer">
+            Source code
+          </a>{' '}
+          · Editors by{' '}
+          <a href="https://github.com/Euro-Office" target="_blank" rel="noreferrer">
+            Euro-Office
+          </a>
+          , based on ONLYOFFICE ·{' '}
+          <a href="./NOTICE" target="_blank" rel="noreferrer">
+            Notices
+          </a>
+        </span>
       </footer>
     </div>
   );

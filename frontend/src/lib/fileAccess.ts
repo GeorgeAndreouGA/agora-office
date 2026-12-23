@@ -160,49 +160,6 @@ async function writeBlob(handle: FileSystemFileHandle, bytes: Uint8Array, mime: 
   }
 }
 
-/** Where a generated PDF will go, chosen BEFORE it is built. */
-export interface PdfTarget {
-  name: string;
-  write(bytes: Uint8Array): Promise<void>;
-  /** The PDF could not be built: remove the empty file the save dialog created. */
-  discard(): Promise<void>;
-}
-
-/**
- * Ask where to save a PDF. Call this straight from a click: the save dialog needs the click's
- * user activation, which building a long PDF would outlast. Chrome / Edge get the save dialog;
- * other browsers download the file once it is written. Resolves null when cancelled.
- */
-export async function choosePdfTarget(baseName: string): Promise<PdfTarget | null> {
-  const name = `${baseName.replace(/\.(docx|xlsx|pptx|pdf)$/i, '').trim() || 'Document'}.pdf`;
-  if (canWriteInPlace && window.showSaveFilePicker) {
-    try {
-      const handle = await window.showSaveFilePicker({
-        id: 'greek-pdf',
-        suggestedName: name,
-        excludeAcceptAllOption: true,
-        types: [{ description: 'PDF document (.pdf)', accept: { 'application/pdf': ['.pdf'] } }],
-      });
-      return {
-        name: handle.name,
-        write: (bytes) => writeBlob(handle, bytes, 'application/pdf'),
-        discard: async () => {
-          const removable = handle as FileSystemFileHandle & { remove?: () => Promise<void> };
-          await removable.remove?.().catch(() => undefined);
-        },
-      };
-    } catch (err) {
-      if (isAbort(err)) return null;
-      throw err;
-    }
-  }
-  return {
-    name,
-    write: async (bytes) => downloadBytes(bytes, name, 'application/pdf'),
-    discard: async () => undefined,
-  };
-}
-
 export function ensureExtension(name: string, kind: DocKind): string {
   const ext = KIND_INFO[kind].ext;
   return extensionOf(name) === ext ? name : `${name.replace(/\.[a-z0-9]+$/i, '')}${ext}`;

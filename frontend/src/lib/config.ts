@@ -15,6 +15,8 @@ export const COMPRESSION_RATIO_FLOOR_BYTES = 10 * 1024 * 1024;
 
 /** Autosave interval. */
 export const AUTOSAVE_MS = 5 * 60 * 1000;
+/** How soon autosave tries again when the editor was in the middle of something. */
+export const AUTOSAVE_RETRY_MS = 15 * 1000;
 
 export type DocKind = 'docx' | 'xlsx' | 'pptx';
 
