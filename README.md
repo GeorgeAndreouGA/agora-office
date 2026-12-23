@@ -9,7 +9,7 @@ Ancient Greek look.
 | **Abakion** (Ἀβάκιον) | Excel editor: formulas and functions, multiple sheets, formatting, charts, sparklines, pivot tables, slicers, sort and filter, conditional formatting, data validation, named ranges, freeze panes, comments, protection, print |
 | **Pinax** (Πίναξ) | PowerPoint editor: layouts and themes, text, shapes, pictures, tables, charts, transitions, animations, speaker notes, slideshow, print |
 | **Hub** | Pick an editor, open a file, or drop one anywhere on the page; a dropped PDF (or **PDF to Word** on the Papyros card) opens in Papyros as a new Word document |
-| **Phones and tablets** | A one-row header (back, file name, Save, ⋯ More) over the editors' own touch interface, for all three apps |
+| **Phones and tablets** | Phones get a one-row header (back, file name, Save, ⋯ More) over the editors' own touch interface; tablets get the full editor, used by touch. All three apps |
 
 The editors are [Euro-Office](https://github.com/Euro-Office) (based on ONLYOFFICE), run **entirely in the
 browser with no document server**.
